@@ -128,8 +128,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${GITHUB_REF_NAME}"
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "dist/${{ matrix.zip }}" --clobber
-          else
-            gh release create "$TAG" "dist/${{ matrix.zip }}" --title "$TAG" --generate-notes
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "$TAG" --generate-notes || true
           fi
+          gh release upload "$TAG" "dist/${{ matrix.zip }}" --clobber

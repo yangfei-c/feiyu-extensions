@@ -8,8 +8,8 @@
 
 | 扩展 | 源码版本 | 简介 |
 | --- | --- | --- |
-| [飞羽 · 学术论文助手](./feiyu-arxiv-copilot/README.md) | v4.1.1 | 支持 arXiv / ar5iv / ScienceDirect / PDF 的论文阅读助手：结构化导读、双语对照翻译、划词与图表问答、阅读记录导出。 |
-| [飞羽 · B站学习助手](./feiyu-bilibili-copilot/README.md) | v4.1.1 | 把 B 站视频整理成学习笔记：带时间戳的 AI 总结、高赞热评与 AI 课代表提炼、视频问答。 |
+| [飞羽 · 学术论文助手](./feiyu-arxiv-copilot/README.md) | v4.2.0 | 支持 arXiv / ScienceDirect / PubMed / Nature / IEEE / ACM / OpenReview / 本地 PDF：多视角导读、双语翻译、公式转 LaTeX、多轮问答与 Obsidian/Zotero 导出。 |
+| [飞羽 · B站学习助手](./feiyu-bilibili-copilot/README.md) | v4.2.0 | 把 B 站视频整理成图文学习讲义：多模式 AI 总结、PPT 自动截帧与离线讲义导出、字幕搜索跳转、热评提炼与多轮问答。 |
 
 Chrome 商店版本号的末位由 GitHub Actions 的运行编号生成。
 

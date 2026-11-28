@@ -46,7 +46,7 @@ window.FeiyuBili.STORAGE_KEYS = {
 window.FeiyuBili.MAX_NOTES = 200;
 
 // 构建标记：用于在面板排查信息里确认当前运行的是哪一版代码（改动后请一并递增）
-window.FeiyuBili.BUILD_TAG = 'v4.1.1+20261128';
+window.FeiyuBili.BUILD_TAG = 'v4.2.0+20261128';
 
 // AI 提示词模板（统一收拢，避免散落在业务代码里）
 window.FeiyuBili.PROMPTS = {
