@@ -50,7 +50,7 @@
 
 ### 本地手动安装
 
-1. 从 [GitHub Releases 下载 `feiyu-arxiv-copilot-v2.3.0.zip`](https://github.com/yangfei-c/feiyu-extensions/releases/download/v2.3.0/feiyu-arxiv-copilot-v2.3.0.zip)并解压。也可以克隆本仓库。
+1. 克隆本仓库，或从 [GitHub Releases](https://github.com/yangfei-c/feiyu-extensions/releases) 下载最新压缩包并解压：
 
    ```bash
    git clone https://github.com/yangfei-c/feiyu-extensions.git

@@ -1,15 +1,15 @@
-name: Sync Extensions to Chrome Web Store
+name: Build & Sync Extensions to Chrome Web Store
 
-# 目标：任何一次提交（只要改到了扩展目录）都能自动打包并发布到 Chrome 商店。
-# 版本策略：打包前把 manifest.json 的 version 的 patch 位改成 GITHUB_RUN_NUMBER（只增不减），
-# 保证每次上传的版本都严格大于商店当前已发布版本，避免「Version is not increased」。
-# 说明：major.minor 仍由开发者手动控制；若商店版本被人为改高，请把 manifest 的 minor 调高一次。
+# 工作流策略：
+# 1. push 到 main：只执行全量校验（manifest + 引用路径 + JS 语法 + PROVIDERS 一致性）并生成干净 zip 构件，不自动提交商店审核。
+# 2. 手动 workflow_dispatch 或推送 v* 标签：按所选模式上传到 Chrome Web Store（draft 仅上传草稿 / publish 上传并提交审核），
+#    在 publish 模式下同时自动发布/更新 GitHub Release 压缩包，保持手动安装包与商店版本同步。
 
 on:
   workflow_dispatch:
     inputs:
       target:
-        description: '选择要同步发布的扩展'
+        description: '选择要处理的扩展'
         required: true
         default: 'all'
         type: choice
@@ -17,20 +17,41 @@ on:
           - all
           - feiyu-arxiv-copilot
           - feiyu-bilibili-copilot
+      action:
+        description: '发布模式（draft 仅上传草稿，publish 上传并提审 + 同步 Release）'
+        required: true
+        default: 'publish'
+        type: choice
+        options:
+          - publish
+          - draft
   push:
     branches: [main]
     paths:
       - 'feiyu-arxiv-copilot/**'
       - 'feiyu-bilibili-copilot/**'
+      - 'scripts/**'
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
 
 jobs:
-  detect:
+  validate:
     runs-on: ubuntu-latest
     outputs:
       arxiv: ${{ steps.filter.outputs.arxiv }}
       bilibili: ${{ steps.filter.outputs.bilibili }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: 校验全部扩展（MV3 / 路径 / 语法 / 模型配置一致性）
+        run: node scripts/check-extensions.js
+
       - uses: dorny/paths-filter@v3
         id: filter
         with:
@@ -40,11 +61,24 @@ jobs:
             bilibili:
               - 'feiyu-bilibili-copilot/**'
 
-  publish-arxiv:
-    needs: detect
+  package-and-sync:
+    needs: validate
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - key: arxiv
+            dir: feiyu-arxiv-copilot
+            zip: feiyu-arxiv-copilot.zip
+            cws_id_secret: CWS_ARXIV_ID
+          - key: bilibili
+            dir: feiyu-bilibili-copilot
+            zip: feiyu-bilibili-copilot.zip
+            cws_id_secret: CWS_BILIBILI_ID
     if: |
-      (github.event_name == 'workflow_dispatch' && (inputs.target == 'all' || inputs.target == 'feiyu-arxiv-copilot')) ||
-      (github.event_name == 'push' && needs.detect.outputs.arxiv == 'true')
+      (github.event_name == 'workflow_dispatch' && (inputs.target == 'all' || inputs.target == matrix.dir)) ||
+      startsWith(github.ref, 'refs/tags/v') ||
+      (github.event_name == 'push' && needs.validate.outputs[matrix.key] == 'true')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -52,64 +86,50 @@ jobs:
         with:
           node-version: 20
 
-      - name: 校验 manifest_version（必须为 3）
+      - name: 自动生成递增构建号并打包
+        id: pack
         run: |
-          node -e "const m=require('./feiyu-arxiv-copilot/manifest.json'); if(m.manifest_version!==3){console.error('manifest_version must be 3, got '+m.manifest_version); process.exit(1)}; console.log('manifest_version=3 OK')"
-
-      - name: 自动升版本（保证大于商店已发布版本）
-        run: |
-          node -e "const fs=require('fs');const p='feiyu-arxiv-copilot/manifest.json';const m=JSON.parse(fs.readFileSync(p,'utf8'));const v=m.version.split('.');v[2]=String(process.env.GITHUB_RUN_NUMBER);m.version=v.join('.');fs.writeFileSync(p,JSON.stringify(m,null,2)+'\n');console.log('arXiv 本次发布版本 ->',m.version)"
-
-      - name: 语法检查与干净打包
-        run: |
-          find feiyu-arxiv-copilot/src -name "*.js" -print0 | xargs -0 -n1 node --check
+          node -e "const fs=require('fs');const p='${{ matrix.dir }}/manifest.json';const m=JSON.parse(fs.readFileSync(p,'utf8'));const v=m.version.split('.');v[2]=String(process.env.GITHUB_RUN_NUMBER);m.version=v.join('.');fs.writeFileSync(p,JSON.stringify(m,null,2)+'\n');console.log('version='+m.version)" >> "$GITHUB_OUTPUT"
           mkdir -p dist
-          (cd feiyu-arxiv-copilot && zip -r ../dist/arxiv.zip manifest.json icons src)
+          (cd ${{ matrix.dir }} && zip -r ../dist/${{ matrix.zip }} manifest.json icons src)
 
-      - name: 上传并提交 Chrome 商店审核
-        env:
-          EXTENSION_ID: ${{ secrets.CWS_ARXIV_ID }}
-          PUBLISHER_ID: ${{ secrets.CWS_PUBLISHER_ID }}
-          CLIENT_ID: ${{ secrets.CLIENT_ID }}
-          CLIENT_SECRET: ${{ secrets.CLIENT_SECRET }}
-          REFRESH_TOKEN: ${{ secrets.REFRESH_TOKEN }}
-        run: |
-          npx -y chrome-webstore-upload-cli@latest upload --source dist/arxiv.zip
-          npx -y chrome-webstore-upload-cli@latest publish
-
-  publish-bilibili:
-    needs: detect
-    if: |
-      (github.event_name == 'workflow_dispatch' && (inputs.target == 'all' || inputs.target == 'feiyu-bilibili-copilot')) ||
-      (github.event_name == 'push' && needs.detect.outputs.bilibili == 'true')
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - name: 上传构建产物（Artifact）
+        uses: actions/upload-artifact@v4
         with:
-          node-version: 20
+          name: ${{ matrix.dir }}-v${{ steps.pack.outputs.version }}
+          path: dist/${{ matrix.zip }}
+          retention-days: 14
 
-      - name: 校验 manifest_version（必须为 3）
-        run: |
-          node -e "const m=require('./feiyu-bilibili-copilot/manifest.json'); if(m.manifest_version!==3){console.error('manifest_version must be 3, got '+m.manifest_version); process.exit(1)}; console.log('manifest_version=3 OK')"
-
-      - name: 自动升版本（保证大于商店已发布版本）
-        run: |
-          node -e "const fs=require('fs');const p='feiyu-bilibili-copilot/manifest.json';const m=JSON.parse(fs.readFileSync(p,'utf8'));const v=m.version.split('.');v[2]=String(process.env.GITHUB_RUN_NUMBER);m.version=v.join('.');fs.writeFileSync(p,JSON.stringify(m,null,2)+'\n');console.log('B站 本次发布版本 ->',m.version)"
-
-      - name: 语法检查与干净打包
-        run: |
-          find feiyu-bilibili-copilot/src -name "*.js" -print0 | xargs -0 -n1 node --check
-          mkdir -p dist
-          (cd feiyu-bilibili-copilot && zip -r ../dist/bilibili.zip manifest.json icons src)
-
-      - name: 上传并提交 Chrome 商店审核
+      - name: 上传到 Chrome 商店（仅手动触发或 v* 标签）
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
         env:
-          EXTENSION_ID: ${{ secrets.CWS_BILIBILI_ID }}
+          EXTENSION_ID: ${{ matrix.key == 'arxiv' && secrets.CWS_ARXIV_ID || secrets.CWS_BILIBILI_ID }}
           PUBLISHER_ID: ${{ secrets.CWS_PUBLISHER_ID }}
           CLIENT_ID: ${{ secrets.CLIENT_ID }}
           CLIENT_SECRET: ${{ secrets.CLIENT_SECRET }}
           REFRESH_TOKEN: ${{ secrets.REFRESH_TOKEN }}
         run: |
-          npx -y chrome-webstore-upload-cli@latest upload --source dist/bilibili.zip
+          npx -y chrome-webstore-upload-cli@latest upload --source dist/${{ matrix.zip }}
+
+      - name: 提交 Chrome 商店审核
+        if: (github.event_name == 'workflow_dispatch' && inputs.action == 'publish') || startsWith(github.ref, 'refs/tags/v')
+        env:
+          EXTENSION_ID: ${{ matrix.key == 'arxiv' && secrets.CWS_ARXIV_ID || secrets.CWS_BILIBILI_ID }}
+          PUBLISHER_ID: ${{ secrets.CWS_PUBLISHER_ID }}
+          CLIENT_ID: ${{ secrets.CLIENT_ID }}
+          CLIENT_SECRET: ${{ secrets.CLIENT_SECRET }}
+          REFRESH_TOKEN: ${{ secrets.REFRESH_TOKEN }}
+        run: |
           npx -y chrome-webstore-upload-cli@latest publish
+
+      - name: 同步上传到 GitHub Release（仅 v* 标签）
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "dist/${{ matrix.zip }}" --clobber
+          else
+            gh release create "$TAG" "dist/${{ matrix.zip }}" --title "$TAG" --generate-notes
+          fi

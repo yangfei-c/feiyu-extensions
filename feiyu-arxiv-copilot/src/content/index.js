@@ -25,9 +25,25 @@
   };
   F.state = state;
 
-  function callAI(systemPrompt, userPrompt, imageDataUrl = null) {
+  function makeAbortError() {
+    const err = new Error('已停止生成');
+    err.name = 'AbortError';
+    return err;
+  }
+
+  function callAI(systemPrompt, userPrompt, imageDataUrl = null, options = {}) {
+    const { onDelta, signal } = options || {};
     return new Promise((resolve, reject) => {
+      if (signal?.aborted) {
+        reject(makeAbortError());
+        return;
+      }
+
       chrome.storage.local.get(['provider', 'apiUrl', 'model', 'apiKey'], (cfg) => {
+        if (signal?.aborted) {
+          reject(makeAbortError());
+          return;
+        }
         const apiKey = (cfg.apiKey || '').trim();
         const provider = cfg.provider || 'deepseek';
         const url = (cfg.apiUrl || F.PROVIDERS[provider]?.url || F.PROVIDERS.deepseek.url).trim();
@@ -46,23 +62,65 @@
           return;
         }
 
-        chrome.runtime.sendMessage(
-          {
-            type: 'FEIYU_AI_REQUEST',
-            payload: { url, apiKey, model, systemPrompt, userPrompt, imageDataUrl }
-          },
-          (res) => {
-            if (chrome.runtime.lastError) {
-              reject(new Error(chrome.runtime.lastError.message));
-              return;
-            }
-            if (!res?.ok) {
-              reject(new Error(res?.error || '请求失败'));
-              return;
-            }
-            resolve(res.content);
+        let settled = false;
+        let port;
+        try {
+          port = chrome.runtime.connect({ name: 'FEIYU_AI_STREAM' });
+        } catch (err) {
+          reject(new Error(err?.message || '无法连接扩展后台，请刷新页面重试'));
+          return;
+        }
+
+        const cleanup = () => {
+          if (signal) signal.removeEventListener('abort', onAbort);
+          try {
+            port.disconnect();
+          } catch {}
+        };
+
+        const finish = (fn, arg) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          fn(arg);
+        };
+
+        const onAbort = () => {
+          try {
+            port.postMessage({ type: 'ABORT' });
+          } catch {}
+          finish(reject, makeAbortError());
+        };
+
+        if (signal) signal.addEventListener('abort', onAbort, { once: true });
+
+        port.onMessage.addListener((msg) => {
+          if (settled) return;
+          if (msg?.type === 'DELTA') {
+            onDelta?.(msg.full || '', msg.delta || '');
+          } else if (msg?.type === 'DONE') {
+            finish(resolve, msg.content || '');
+          } else if (msg?.type === 'ABORTED') {
+            finish(reject, makeAbortError());
+          } else if (msg?.type === 'ERROR') {
+            finish(reject, new Error(msg.error || '请求失败'));
           }
-        );
+        });
+
+        port.onDisconnect.addListener(() => {
+          if (settled) return;
+          const errMsg = chrome.runtime.lastError?.message || '连接中断，请重试';
+          finish(reject, new Error(errMsg));
+        });
+
+        try {
+          port.postMessage({
+            type: 'START',
+            payload: { url, apiKey, model, systemPrompt, userPrompt, imageDataUrl }
+          });
+        } catch (err) {
+          finish(reject, new Error(err?.message || '发送请求失败'));
+        }
       });
     });
   }
@@ -93,7 +151,7 @@
     });
   }
 
-  async function translateParagraph(el) {
+  async function translateParagraph(el, signal = null) {
     if (!el || el.dataset.feiyuTranslated === '1') return;
     if (el.nextElementSibling?.classList?.contains('feiyu-bilingual-box')) return;
 
@@ -139,10 +197,15 @@
         : '你是计算机科学与人工智能顶会学术翻译专家。请将英文论文段落精准翻译为流畅严谨的简体中文。' +
           '约束：1. 保留 Transformer、Attention 等通用英文术语；2. 形如 __FY_0__ 的占位符必须原样保留在对应位置；3. 仅输出译文。' +
           F.PROMPT_REFERENCES;
-      const translated = await callAI(sysPrompt, text);
+      const translated = await callAI(sysPrompt, text, null, { signal });
       box.innerHTML = F.render.restorePlaceholdersToHTML(translated, tokenMap);
       el.dataset.feiyuTranslated = '1';
     } catch (err) {
+      if (err?.name === 'AbortError') {
+        box.remove();
+        delete el.dataset.feiyuTranslated;
+        return;
+      }
       box.style.borderLeftColor = '#ef4444';
       box.style.color = '#b91c1c';
       box.innerText = `翻译失败: ${err.message}`;
@@ -150,13 +213,13 @@
     }
   }
 
-  async function translateBatch(list, onProgress) {
+  async function translateBatch(list, onProgress, signal = null) {
     for (let i = 0; i < list.length; i++) {
-      if (F.state.stopBatchFlag) break;
+      if (F.state.stopBatchFlag || signal?.aborted) break;
       onProgress?.(i, list.length);
-      await translateParagraph(list[i]);
+      await translateParagraph(list[i], signal);
     }
-    return F.state.stopBatchFlag;
+    return F.state.stopBatchFlag || Boolean(signal?.aborted);
   }
 
   // 下载并缓存 PDF 按页文本（一次解析，导读与页码翻译共用）

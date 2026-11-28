@@ -12,7 +12,7 @@ window.FeiyuBili.PROVIDERS = {
   openai: {
     label: 'OpenAI',
     url: 'https://api.openai.com/v1/chat/completions',
-    models: ['gpt-4o-mini', 'gpt-4o']
+    models: ['gpt-4o-mini', 'gpt-4o', 'o3-mini']
   },
   custom: {
     label: '自定义接口',
@@ -46,7 +46,7 @@ window.FeiyuBili.STORAGE_KEYS = {
 window.FeiyuBili.MAX_NOTES = 200;
 
 // 构建标记：用于在面板排查信息里确认当前运行的是哪一版代码（改动后请一并递增）
-window.FeiyuBili.BUILD_TAG = 'v1.0.0+20261115e';
+window.FeiyuBili.BUILD_TAG = 'v4.1.1+20261128';
 
 // AI 提示词模板（统一收拢，避免散落在业务代码里）
 window.FeiyuBili.PROMPTS = {

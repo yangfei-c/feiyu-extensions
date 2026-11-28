@@ -2,7 +2,7 @@
 
 本文件约束本仓库（`feiyu-extensions`）中所有「飞羽」系列 Chrome 扩展的开发与维护。
 
-**标准样板**：[`feiyu-arxiv-copilot/`](./feiyu-arxiv-copilot/)（v2.2.3，已按本规范重构并验证通过）。
+**标准样板**：[`feiyu-arxiv-copilot/`](./feiyu-arxiv-copilot/)（v4.1.1，已按本规范重构并验证通过）。
 新建或改动任何扩展前，先通读该样板的源码、`manifest.json` 与子目录 `README.md`。
 
 ---
@@ -78,4 +78,4 @@ feiyu-<name>/
 
 - **写网页提取 / 内容脚本选择器之前，先用 Playwright MCP 检查目标页面真实 DOM 与日志**：用 `browser_snapshot` 看可达性树、`browser_evaluate` 读真实 `querySelector` 结构、`browser_console_messages` 看控制台报错；**不要凭经验盲猜选择器**。
 - 依赖页面结构的选择器要覆盖目标站点的多种页面形态（如 arXiv 的 `abs` / `html` / `pdf` 与 ar5iv），并做空值兜底（`?.`、`|| fallback`）。
-- 改完先逐个 `node --check` 校验 JS 语法、解析校验 `manifest.json`、核对所有引用路径真实存在，再提交。
+- 改完先运行 `node scripts/check-extensions.js` 一键校验全部扩展的 `manifest.json`、引用路径、JS 语法与 `PROVIDERS` 模型配置一致性，再提交。

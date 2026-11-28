@@ -25,9 +25,79 @@
   };
   F.state = state;
 
-  function callAI(systemPrompt, userPrompt, imageDataUrl = null) {
+  const activeStreams = {
+    summary: null,
+    reply: null,
+    qa: null
+  };
+
+  function makeAbortError() {
+    const err = new Error('已停止生成');
+    err.name = 'AbortError';
+    return err;
+  }
+
+  function abortStream(slot) {
+    if (activeStreams[slot]) {
+      activeStreams[slot].abort();
+      activeStreams[slot] = null;
+      return true;
+    }
+    return false;
+  }
+
+  function abortAllStreams() {
+    abortStream('summary');
+    abortStream('reply');
+    abortStream('qa');
+  }
+
+  function createThrottledRenderer(renderFn, delay = 80) {
+    let timer = null;
+    let latest = '';
+    const flush = () => {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      if (latest) renderFn(latest);
+    };
+    return {
+      push(text) {
+        latest = text;
+        if (!timer) {
+          timer = setTimeout(() => {
+            timer = null;
+            renderFn(latest);
+          }, delay);
+        }
+      },
+      flush,
+      cancel() {
+        if (timer) {
+          clearTimeout(timer);
+          timer = null;
+        }
+      },
+      latestText() {
+        return latest;
+      }
+    };
+  }
+
+  function callAI(systemPrompt, userPrompt, imageDataUrl = null, options = {}) {
+    const { onDelta, signal } = options || {};
     return new Promise((resolve, reject) => {
+      if (signal?.aborted) {
+        reject(makeAbortError());
+        return;
+      }
+
       chrome.storage.local.get(['provider', 'apiUrl', 'model', 'apiKey'], (cfg) => {
+        if (signal?.aborted) {
+          reject(makeAbortError());
+          return;
+        }
         const apiKey = (cfg.apiKey || '').trim();
         const provider = cfg.provider || 'deepseek';
         const url = (cfg.apiUrl || F.PROVIDERS[provider]?.url || F.PROVIDERS.deepseek.url).trim();
@@ -42,29 +112,72 @@
           return;
         }
 
-        chrome.runtime.sendMessage(
-          {
-            type: 'FEIYU_AI_REQUEST',
-            payload: { url, apiKey, model, systemPrompt, userPrompt, imageDataUrl }
-          },
-          (res) => {
-            if (chrome.runtime.lastError) {
-              reject(new Error(chrome.runtime.lastError.message));
-              return;
-            }
-            if (!res?.ok) {
-              reject(new Error(res?.error || '请求失败'));
-              return;
-            }
-            resolve(res.content);
+        let settled = false;
+        let port;
+        try {
+          port = chrome.runtime.connect({ name: 'FEIYU_AI_STREAM' });
+        } catch (err) {
+          reject(new Error(err?.message || '无法连接扩展后台，请刷新页面重试'));
+          return;
+        }
+
+        const cleanup = () => {
+          if (signal) signal.removeEventListener('abort', onAbort);
+          try {
+            port.disconnect();
+          } catch {}
+        };
+
+        const finish = (fn, arg) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          fn(arg);
+        };
+
+        const onAbort = () => {
+          try {
+            port.postMessage({ type: 'ABORT' });
+          } catch {}
+          finish(reject, makeAbortError());
+        };
+
+        if (signal) signal.addEventListener('abort', onAbort, { once: true });
+
+        port.onMessage.addListener((msg) => {
+          if (settled) return;
+          if (msg?.type === 'DELTA') {
+            onDelta?.(msg.full || '', msg.delta || '');
+          } else if (msg?.type === 'DONE') {
+            finish(resolve, msg.content || '');
+          } else if (msg?.type === 'ABORTED') {
+            finish(reject, makeAbortError());
+          } else if (msg?.type === 'ERROR') {
+            finish(reject, new Error(msg.error || '请求失败'));
           }
-        );
+        });
+
+        port.onDisconnect.addListener(() => {
+          if (settled) return;
+          const errMsg = chrome.runtime.lastError?.message || '连接中断，请重试';
+          finish(reject, new Error(errMsg));
+        });
+
+        try {
+          port.postMessage({
+            type: 'START',
+            payload: { url, apiKey, model, systemPrompt, userPrompt, imageDataUrl }
+          });
+        } catch (err) {
+          finish(reject, new Error(err?.message || '发送请求失败'));
+        }
       });
     });
   }
 
   // —— 视频身份解析 ——
   function clearVideoState() {
+    abortAllStreams();
     state.video = null;
     state.subtitles = null;
     state.subtitlesFor = '';
@@ -338,26 +451,37 @@
 
   // —— 功能：总结 ——
   async function generateSummary(opts = {}) {
+    if (!opts.useDanmaku && abortStream('summary')) {
+      F.panel.setStatusFor('summary', '正在停止...');
+      return;
+    }
+    abortStream('summary');
+
     const v = await resolveVideo();
     if (!v) {
-      F.panel.setStatus('未识别到视频，请稍后重试', true);
+      F.panel.setStatusFor('summary', '未识别到视频，请稍后重试', true);
       return;
     }
     const startedKey = state.routeKey;
+    const controller = new AbortController();
+    activeStreams.summary = controller;
+    F.panel.setSummaryBusy(true);
 
     F.panel.switchTab('summary');
     F.panel.renderSummary('<p>正在获取字幕并生成总结，请稍候...</p>', '');
 
+    let streamRenderer = null;
     try {
       let contextText = '';
       let systemPrompt = F.PROMPTS.summary;
 
       if (opts.useDanmaku) {
-        F.panel.setStatus('正在读取弹幕并生成概览...');
+        F.panel.setStatusFor('summary', '正在读取弹幕并生成概览...');
         const dm = await F.api.fetchDanmaku(v.cid);
+        if (controller.signal.aborted || startedKey !== state.routeKey) return;
         if (!dm.length) {
           F.panel.renderSummary('<p>该视频暂无可用的弹幕与字幕，无法生成内容概览。</p>', '');
-          F.panel.setStatus('无可用素材（字幕与弹幕均为空）', true);
+          F.panel.setStatusFor('summary', '无可用素材（字幕与弹幕均为空）', true);
           return;
         }
         state.danmakuText = F.api.danmakuToText(dm, 10000);
@@ -375,6 +499,7 @@
       } else {
         const sub = await ensureSubtitles(v);
         F.panel.renderDebug(buildDebugInfo(v, sub));
+        if (controller.signal.aborted || startedKey !== state.routeKey) return;
         if (!sub.ok) {
           if (sub.reason === 'stale') return; // 期间已切换视频，丢弃本次结果
           const failMap = {
@@ -401,19 +526,19 @@
           };
           const [failHtml, failStatus] = failMap[sub.reason] || failMap.none;
           F.panel.renderSummary(`<p>${failHtml}</p>`, '');
-          F.panel.setStatus(failStatus, true);
+          F.panel.setStatusFor('summary', failStatus, true);
           return;
         }
         // 字幕缓存必须与当前视频身份一致，否则拒绝使用（防串台最后一道闸）
         const cacheKey = `${v.bvid}|${v.p}|${v.cid}`;
         if (state.subtitlesFor !== cacheKey || !state.transcript) {
-          F.panel.setStatus('字幕缓存与当前视频不一致，请重试', true);
+          F.panel.setStatusFor('summary', '字幕缓存与当前视频不一致，请重试', true);
           return;
         }
         contextText = state.transcript;
       }
 
-      F.panel.setStatus('AI 正在生成总结...');
+      F.panel.setStatusFor('summary', 'AI 正在生成总结...');
       const partLabel =
         v.pages && v.pages.length > 1
           ? `P${v.p}（${(v.pages.find((x) => x.page === v.p) || {}).part || ''}）`
@@ -426,11 +551,20 @@
         (chapters ? `\n官方章节（B 站 view_points，供分段参考）：\n${chapters}\n` : '') +
         `\n以下为${opts.useDanmaku ? '弹幕概览' : '带时间戳的字幕'}：\n${contextText}`;
 
-      const reply = await callAI(systemPrompt, userPrompt);
+      streamRenderer = createThrottledRenderer((text) => {
+        if (startedKey !== state.routeKey) return;
+        F.panel.renderSummary(F.render.renderMarkdownToHTML(text), '');
+      });
+
+      const reply = await callAI(systemPrompt, userPrompt, null, {
+        signal: controller.signal,
+        onDelta: (full) => streamRenderer.push(full)
+      });
+      streamRenderer.cancel();
       if (startedKey !== state.routeKey) return; // 期间切换了视频，丢弃结果
 
       F.panel.renderSummary(F.render.renderMarkdownToHTML(reply), buildNoteMarkdown(v, reply));
-      F.panel.setStatus('总结生成完成（已自动存入本地笔记）');
+      F.panel.setStatusFor('summary', '总结生成完成（已自动存入本地笔记）');
       saveNote({
         bvid: v.bvid,
         p: v.p,
@@ -443,8 +577,25 @@
         at: Date.now()
       });
     } catch (err) {
+      streamRenderer?.cancel();
+      if (startedKey !== state.routeKey) return;
+      if (err?.name === 'AbortError') {
+        const partial = streamRenderer?.latestText() || '';
+        if (partial) {
+          F.panel.renderSummary(F.render.renderMarkdownToHTML(partial), buildNoteMarkdown(v, partial));
+        } else {
+          F.panel.renderSummary('<p>已停止生成。</p>', '');
+        }
+        F.panel.setStatusFor('summary', '已停止生成');
+        return;
+      }
       F.panel.renderSummary(`<p style="color:#dc2626;">生成失败：${F.render.escapeHtml(err.message)}</p>`, '');
-      F.panel.setStatus(err.message, true);
+      F.panel.setStatusFor('summary', err.message, true);
+    } finally {
+      if (activeStreams.summary === controller) {
+        activeStreams.summary = null;
+        F.panel.setSummaryBusy(false);
+      }
     }
   }
 
@@ -485,6 +636,11 @@
   }
 
   async function summarizeComments() {
+    if (abortStream('reply')) {
+      F.panel.setStatusFor('reply', '正在停止...');
+      return;
+    }
+
     const v = await resolveVideo();
     if (!v) return;
 
@@ -494,57 +650,98 @@
       if (!data || !data.list.length) return;
     }
     F.panel.switchTab('reply');
-    F.panel.setStatus('AI 正在提炼热评...');
+    F.panel.setStatusFor('reply', 'AI 正在提炼热评...');
     F.panel.renderCommentSummary('<p>正在提炼，请稍候...</p>');
     const startedKey = state.routeKey;
+    const controller = new AbortController();
+    activeStreams.reply = controller;
+    F.panel.setReplyBusy(true);
 
+    let streamRenderer = null;
     try {
       const text = data.list.map((c) => `[${c.like} 赞] ${c.uname}：${c.message}`).join('\n');
       const userPrompt = `视频标题：${v.title}\nBV号：${v.bvid}\n\n热门评论（按点赞降序）：\n${text}`;
-      const reply = await callAI(F.PROMPTS.comments, userPrompt);
+      streamRenderer = createThrottledRenderer((partial) => {
+        if (startedKey !== state.routeKey) return;
+        F.panel.renderCommentSummary(F.render.renderMarkdownToHTML(partial));
+      });
+      const reply = await callAI(F.PROMPTS.comments, userPrompt, null, {
+        signal: controller.signal,
+        onDelta: (full) => streamRenderer.push(full)
+      });
+      streamRenderer.cancel();
       if (startedKey !== state.routeKey) return; // 期间已切换视频
       F.panel.renderCommentSummary(F.render.renderMarkdownToHTML(reply));
-      F.panel.setStatus('热评提炼完成');
+      F.panel.setStatusFor('reply', '热评提炼完成');
     } catch (err) {
+      streamRenderer?.cancel();
+      if (startedKey !== state.routeKey) return;
+      if (err?.name === 'AbortError') {
+        const partial = streamRenderer?.latestText() || '';
+        F.panel.renderCommentSummary(
+          partial ? F.render.renderMarkdownToHTML(partial) : '<p>已停止提炼。</p>'
+        );
+        F.panel.setStatusFor('reply', '已停止提炼');
+        return;
+      }
       F.panel.renderCommentSummary(
         `<p style="color:#dc2626;">提炼失败：${F.render.escapeHtml(err.message)}</p>`
       );
-      F.panel.setStatus(err.message, true);
+      F.panel.setStatusFor('reply', err.message, true);
+    } finally {
+      if (activeStreams.reply === controller) {
+        activeStreams.reply = null;
+        F.panel.setReplyBusy(false);
+      }
     }
   }
 
   // —— 功能：问答（支持 Ctrl+V 粘贴视频截图，走视觉模型） ——
   async function askQuestion(rawQuestion, imageDataUrl = null) {
+    if (abortStream('qa')) {
+      F.panel.setStatusFor('qa', '正在停止...');
+      return;
+    }
+
     const question = String(rawQuestion || '').trim();
     const hasImage = Boolean(imageDataUrl);
     if (!question && !hasImage) {
-      F.panel.setStatus('请输入问题，或先粘贴一张视频截图', true);
+      F.panel.setStatusFor('qa', '请输入问题，或先粘贴一张视频截图', true);
       return;
     }
     const v = await resolveVideo();
     if (!v) {
-      F.panel.setStatus('未识别到视频，请稍后重试', true);
+      F.panel.setStatusFor('qa', '未识别到视频，请稍后重试', true);
       return;
     }
     F.panel.switchTab('qa');
     F.panel.renderQaAnswer('<p>正在思考，请稍候...</p>');
+    F.panel.setStatusFor('qa', 'AI 正在思考...');
 
+    const startedKey = state.routeKey;
+    const controller = new AbortController();
+    activeStreams.qa = controller;
+    F.panel.setQaBusy(true);
+
+    let streamRenderer = null;
     try {
       const cacheKey = `${v.bvid}|${v.p}|${v.cid}`;
       let contextText = state.subtitlesFor === cacheKey ? state.transcript : '';
       if (!contextText) {
         const sub = await ensureSubtitles(v);
+        if (controller.signal.aborted || startedKey !== state.routeKey) return;
         if (sub.ok && state.subtitlesFor === cacheKey) {
           contextText = state.transcript;
         } else {
           if (sub.reason === 'stale') return; // 期间已切换视频
           const dm = await F.api.fetchDanmaku(v.cid);
+          if (controller.signal.aborted || startedKey !== state.routeKey) return;
           contextText = F.api.danmakuToText(dm, 8000);
           if (contextText) {
             F.panel.setQaContext('字幕不可用，当前基于弹幕概览作答');
           } else if (!hasImage) {
             F.panel.renderQaAnswer('<p>该视频暂无可用字幕或弹幕，无法基于视频内容作答。</p>');
-            F.panel.setStatus('无可用上下文（未登录或无字幕/弹幕）', true);
+            F.panel.setStatusFor('qa', '无可用上下文（未登录或无字幕/弹幕）', true);
             return;
           } else {
             F.panel.setQaContext('无字幕上下文，仅依据你粘贴的截图作答');
@@ -560,17 +757,40 @@
           ? `\n字幕上下文（带时间戳）：\n${contextText.slice(0, 9000)}\n`
           : '\n（无可用字幕上下文，请结合截图作答）\n') +
         `\n用户问题：${question || '请解读我粘贴的这张视频截图'}`;
-      const startedKey = state.routeKey;
-      const reply = await callAI(F.PROMPTS.qa, userPrompt, imageDataUrl);
+
+      streamRenderer = createThrottledRenderer((partial) => {
+        if (startedKey !== state.routeKey) return;
+        F.panel.renderQaAnswer(F.render.renderMarkdownToHTML(partial));
+      });
+      const reply = await callAI(F.PROMPTS.qa, userPrompt, imageDataUrl, {
+        signal: controller.signal,
+        onDelta: (full) => streamRenderer.push(full)
+      });
+      streamRenderer.cancel();
       if (startedKey !== state.routeKey) return; // 期间已切换视频
       F.panel.renderQaAnswer(F.render.renderMarkdownToHTML(reply));
       F.panel.clearQaInput();
-      F.panel.setStatus('回答完成');
+      F.panel.setStatusFor('qa', '回答完成');
     } catch (err) {
+      streamRenderer?.cancel();
+      if (startedKey !== state.routeKey) return;
+      if (err?.name === 'AbortError') {
+        const partial = streamRenderer?.latestText() || '';
+        F.panel.renderQaAnswer(
+          partial ? F.render.renderMarkdownToHTML(partial) : '<p>已停止回答。</p>'
+        );
+        F.panel.setStatusFor('qa', '已停止回答');
+        return;
+      }
       F.panel.renderQaAnswer(
         `<p style="color:#dc2626;">回答失败：${F.render.escapeHtml(err.message)}</p>`
       );
-      F.panel.setStatus(err.message, true);
+      F.panel.setStatusFor('qa', err.message, true);
+    } finally {
+      if (activeStreams.qa === controller) {
+        activeStreams.qa = null;
+        F.panel.setQaBusy(false);
+      }
     }
   }
 

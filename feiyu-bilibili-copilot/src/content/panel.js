@@ -436,11 +436,15 @@
     document.addEventListener('mouseup', () => { dragging = false; });
 
     // —— 业务按钮 ——
-    $('#btn-summary').onclick = () => F.app.generateSummary();
+    const summaryBtn = $('#btn-summary');
+    const replySummaryBtn = $('#btn-summarize-comments');
+    const qaSendBtn = $('#qa-send');
+
+    summaryBtn.onclick = () => F.app.generateSummary();
     $('#btn-danmaku').onclick = () => F.app.generateSummary({ useDanmaku: true });
     $('#btn-load-comments').onclick = () => F.app.loadComments();
-    $('#btn-summarize-comments').onclick = () => F.app.summarizeComments();
-    $('#qa-send').onclick = () => F.app.askQuestion(qaInput.value, qaImageDataUrl);
+    replySummaryBtn.onclick = () => F.app.summarizeComments();
+    qaSendBtn.onclick = () => F.app.askQuestion(qaInput.value, qaImageDataUrl);
     qaInput.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') F.app.askQuestion(qaInput.value, qaImageDataUrl);
     });
@@ -460,6 +464,15 @@
       setStatus,
       setStatusFor,
       switchTab,
+      setSummaryBusy(busy) {
+        summaryBtn.innerText = busy ? '停止生成' : '生成总结';
+      },
+      setReplyBusy(busy) {
+        replySummaryBtn.innerText = busy ? '停止提炼' : 'AI 提炼课代表笔记';
+      },
+      setQaBusy(busy) {
+        qaSendBtn.innerText = busy ? '停止' : '提问';
+      },
       showLoginHint() { subHint.classList.add('show'); },
       hideLoginHint() { subHint.classList.remove('show'); },
 

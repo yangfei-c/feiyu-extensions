@@ -474,6 +474,37 @@
       };
     }
 
+    let qaAbortController = null;
+    let summaryAbortController = null;
+    let transAbortController = null;
+    const summaryBtn = $('#btn-summary');
+    const qaSendBtn = $('#qa-send');
+
+    function createThrottledRenderer(renderFn, delay = 80) {
+      let timer = null;
+      let latest = '';
+      return {
+        push(text) {
+          latest = text;
+          if (!timer) {
+            timer = setTimeout(() => {
+              timer = null;
+              renderFn(latest);
+            }, delay);
+          }
+        },
+        cancel() {
+          if (timer) {
+            clearTimeout(timer);
+            timer = null;
+          }
+        },
+        latestText() {
+          return latest;
+        }
+      };
+    }
+
     async function runSelectionAction(actionType, selText, imgEl, customQuestion = '', imgDataUrlOverride = null) {
       host.style.display = 'block';
       chrome.storage.local.set({ showPanel: true });
@@ -508,6 +539,11 @@
         return;
       }
 
+      qaAbortController?.abort();
+      const controller = new AbortController();
+      qaAbortController = controller;
+      qaSendBtn.innerText = '停止';
+      setTabStatus('qa', 'AI 正在思考...');
       qaAnswer.innerHTML = '<p>正在分析，请稍候...</p>';
 
       let imgDataUrl = null;
@@ -545,17 +581,44 @@
           `请回答问题：${customQuestion}`;
       }
 
+      const streamRenderer = createThrottledRenderer((partial) => {
+        qaAnswer.innerHTML = F.render.renderMarkdownToHTML(partial);
+      });
+
       try {
-        const reply = await F.app.callAI(sysPrompt, userPrompt, imgDataUrl);
+        const reply = await F.app.callAI(sysPrompt, userPrompt, imgDataUrl, {
+          signal: controller.signal,
+          onDelta: (full) => streamRenderer.push(full)
+        });
+        streamRenderer.cancel();
         qaAnswer.innerHTML = F.render.renderMarkdownToHTML(reply);
+        setTabStatus('qa', '解答完成');
       } catch (err) {
-        qaAnswer.innerHTML = `<p style="color:#dc2626;">解答失败：${err.message}</p>`;
+        streamRenderer.cancel();
+        if (err?.name === 'AbortError') {
+          const partial = streamRenderer.latestText();
+          qaAnswer.innerHTML = partial ? F.render.renderMarkdownToHTML(partial) : '<p>已停止生成。</p>';
+          setTabStatus('qa', '已停止生成');
+        } else {
+          qaAnswer.innerHTML = `<p style="color:#dc2626;">解答失败：${F.render.escapeHtml(err.message)}</p>`;
+          setTabStatus('qa', err.message, true);
+        }
+      } finally {
+        if (qaAbortController === controller) {
+          qaAbortController = null;
+          qaSendBtn.innerText = '提问';
+        }
       }
     }
 
     const DEFAULT_IMG_QUESTION = '请识别并详细解释图中的公式或图表内容（若为公式请给出直观含义与推导说明）';
 
-    $('#qa-send').onclick = () => {
+    qaSendBtn.onclick = () => {
+      if (qaAbortController) {
+        qaAbortController.abort();
+        setTabStatus('qa', '正在停止...');
+        return;
+      }
       let q = qaInput.value.trim();
       const hasImg = !!currentQaImageDataUrl;
       if (!q && !hasImg) return;
@@ -563,7 +626,7 @@
       runSelectionAction('ask', currentQaText, currentQaImageEl, q, currentQaImageDataUrl);
     };
     qaInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') $('#qa-send').click();
+      if (e.key === 'Enter' && !qaAbortController) qaSendBtn.click();
     });
 
     // ---- 粘贴截图识图：输入框与问答区域均监听 paste ----
@@ -613,16 +676,18 @@
     let latestMarkdown = '';
 
     // PDF 页导读：用 pdf.js 提取文本后生成导读
-    async function runPdfSummary() {
+    async function runPdfSummary(controller) {
       const isQuick = F.state.guideMode === 'quick';
       setStatus(isQuick ? '正在下载并解析 PDF（快速导读）...' : '正在下载并解析 PDF（全文导读）...');
       switchTab('summary');
       summaryBox.innerHTML = '<p>正在解析 PDF，请稍候...</p>';
 
+      let streamRenderer = null;
       try {
         const fullText = await F.app.getPdfText(location.href, (i, total) => {
           setStatus(`正在解析 PDF 第 ${i}/${total} 页...`);
         });
+        if (controller.signal.aborted) return;
 
         let bodyContent;
         if (isQuick) {
@@ -651,108 +716,155 @@
           '4. ' + F.PROMPT_DENOISE;
         const userPrompt = `论文标题：${title}\n\nPDF 文本内容：\n${bodyContent}`;
 
-        const reply = await F.app.callAI(sysPrompt, userPrompt);
+        setStatus('AI 正在生成导读...');
+        streamRenderer = createThrottledRenderer((partial) => {
+          summaryBox.innerHTML = F.render.renderMarkdownToHTML(partial);
+        });
+        const reply = await F.app.callAI(sysPrompt, userPrompt, null, {
+          signal: controller.signal,
+          onDelta: (full) => streamRenderer.push(full)
+        });
+        streamRenderer.cancel();
         latestMarkdown = `# ${title}\n\n> 原文链接：${location.href}\n\n${reply}`;
         summaryBox.innerHTML = F.render.renderMarkdownToHTML(reply);
         copyMdBtn.style.display = 'block';
         setStatus('导读生成完成');
       } catch (err) {
-        summaryBox.innerHTML = `<p style="color:#dc2626;">生成失败：${err.message}</p>`;
+        streamRenderer?.cancel();
+        if (err?.name === 'AbortError') {
+          const partial = streamRenderer?.latestText() || '';
+          const title = (document.title || 'PDF 论文').replace(/\.pdf$/i, '');
+          if (partial) {
+            latestMarkdown = `# ${title}\n\n> 原文链接：${location.href}\n\n${partial}`;
+            summaryBox.innerHTML = F.render.renderMarkdownToHTML(partial);
+            copyMdBtn.style.display = 'block';
+          } else {
+            summaryBox.innerHTML = '<p>已停止生成。</p>';
+          }
+          setStatus('已停止生成');
+          return;
+        }
+        summaryBox.innerHTML = `<p style="color:#dc2626;">生成失败：${F.render.escapeHtml(err.message)}</p>`;
         setStatus(err.message, true);
       }
     }
 
-    $('#btn-summary').onclick = async () => {
-      if (isPdfPage) {
-        await runPdfSummary();
+    summaryBtn.onclick = async () => {
+      if (summaryAbortController) {
+        summaryAbortController.abort();
+        setStatus('正在停止...');
         return;
       }
 
-      const info = F.extractor.extractPaperInfo();
-      const { arxivId, title, pureAuthors, authorsText, abstractText, codeRepos, journal, doi, year, source } = info;
-      let fullBodyText = info.fullBodyText;
+      const controller = new AbortController();
+      summaryAbortController = controller;
+      summaryBtn.innerText = '停止生成';
 
-      if (!abstractText && !fullBodyText) {
-        setStatus('未检测到论文正文：本页可能仅提供 PDF 全文，或内容尚未加载完成', true);
-        return;
-      }
+      let streamRenderer = null;
+      let codeBannerHtml = '';
+      try {
+        if (isPdfPage) {
+          await runPdfSummary(controller);
+          return;
+        }
 
-      // 选「全文导读」且页面无 HTML 正文时，尝试用 PDF 兜底提取全文
-      if (!fullBodyText && F.state.guideMode === 'full') {
-        const pdfUrl = F.extractor.getPdfUrl();
-        if (pdfUrl) {
-          setStatus('未检测到 HTML 全文，正在通过 PDF 提取正文...');
-          switchTab('summary');
-          summaryBox.innerHTML = '<p>正在下载并解析 PDF，请稍候...</p>';
-          try {
-            fullBodyText = await F.app.getPdfText(pdfUrl, (i, total) => {
-              setStatus(`正在解析 PDF 第 ${i}/${total} 页...`);
-            });
-          } catch (err) {
-            fullBodyText = '';
+        const info = F.extractor.extractPaperInfo();
+        const { arxivId, title, pureAuthors, authorsText, abstractText, codeRepos, journal, doi, year, source } = info;
+        let fullBodyText = info.fullBodyText;
+
+        if (!abstractText && !fullBodyText) {
+          setStatus('未检测到论文正文：本页可能仅提供 PDF 全文，或内容尚未加载完成', true);
+          return;
+        }
+
+        // 选「全文导读」且页面无 HTML 正文时，尝试用 PDF 兜底提取全文
+        if (!fullBodyText && F.state.guideMode === 'full') {
+          const pdfUrl = F.extractor.getPdfUrl();
+          if (pdfUrl) {
+            setStatus('未检测到 HTML 全文，正在通过 PDF 提取正文...');
+            switchTab('summary');
+            summaryBox.innerHTML = '<p>正在下载并解析 PDF，请稍候...</p>';
+            try {
+              fullBodyText = await F.app.getPdfText(pdfUrl, (i, total) => {
+                setStatus(`正在解析 PDF 第 ${i}/${total} 页...`);
+              });
+            } catch (err) {
+              fullBodyText = '';
+            }
           }
         }
-      }
+        if (controller.signal.aborted) {
+          setStatus('已停止生成');
+          return;
+        }
 
-      const isAbstractOnly = !fullBodyText;
-      const sections = F.extractor.extractSections();
-      const isQuick = F.state.guideMode === 'quick' && !isAbstractOnly;
+        const isAbstractOnly = !fullBodyText;
+        const sections = F.extractor.extractSections();
+        const isQuick = F.state.guideMode === 'quick' && !isAbstractOnly;
 
-      const googleSearchUrl = `https://www.google.com/search?q=${encodeURIComponent(title)}`;
-      const codeBannerHtml =
-        codeRepos.length > 0
-          ? `<div class="code-banner"><span>开源代码</span><a href="${codeRepos[0]}" target="_blank" rel="noopener noreferrer">${codeRepos[0].replace(/^https?:\/\//, '')}</a></div>`
-          : `<div class="code-banner none"><span>无代码链接</span><a href="${googleSearchUrl}" target="_blank" rel="noopener noreferrer">Google 搜索论文</a></div>`;
+        const googleSearchUrl = `https://www.google.com/search?q=${encodeURIComponent(title)}`;
+        codeBannerHtml =
+          codeRepos.length > 0
+            ? `<div class="code-banner"><span>开源代码</span><a href="${codeRepos[0]}" target="_blank" rel="noopener noreferrer">${codeRepos[0].replace(/^https?:\/\//, '')}</a></div>`
+            : `<div class="code-banner none"><span>无代码链接</span><a href="${googleSearchUrl}" target="_blank" rel="noopener noreferrer">Google 搜索论文</a></div>`;
 
-      let bodyContent;
-      if (isQuick) {
-        const bodySections = sections.filter((s) => s.id !== 'abstract');
-        const toc = bodySections.map((s) => s.title).filter(Boolean);
-        // 优先取「结论/总结/结语」类章节，否则取最后一节
-        const conclusion =
-          bodySections.find((s) => /conclusion|concluding|summary|remarks/i.test(s.title)) ||
-          bodySections[bodySections.length - 1];
-        const conclusionBody = conclusion
-          ? conclusion.elements.map((e) => F.extractor.getCleanText(e)).filter(Boolean).join('\n')
-          : '';
-        bodyContent =
-          `章节目录：\n${toc.join('\n')}\n\n` +
-          (conclusion ? `结论节（${conclusion.title}）正文：\n${conclusionBody}` : '');
-      } else {
-        bodyContent = fullBodyText;
-      }
+        let bodyContent;
+        if (isQuick) {
+          const bodySections = sections.filter((s) => s.id !== 'abstract');
+          const toc = bodySections.map((s) => s.title).filter(Boolean);
+          // 优先取「结论/总结/结语」类章节，否则取最后一节
+          const conclusion =
+            bodySections.find((s) => /conclusion|concluding|summary|remarks/i.test(s.title)) ||
+            bodySections[bodySections.length - 1];
+          const conclusionBody = conclusion
+            ? conclusion.elements.map((e) => F.extractor.getCleanText(e)).filter(Boolean).join('\n')
+            : '';
+          bodyContent =
+            `章节目录：\n${toc.join('\n')}\n\n` +
+            (conclusion ? `结论节（${conclusion.title}）正文：\n${conclusionBody}` : '');
+        } else {
+          bodyContent = fullBodyText;
+        }
 
-      setStatus(isQuick ? '正在快速导读（摘要+目录+结论）...' : isAbstractOnly ? '正在基于摘要生成导读（本页无 HTML 全文，全文见 PDF）...' : '正在生成导读...');
-      switchTab('summary');
-      summaryBox.innerHTML = `${codeBannerHtml}<p>${isQuick ? '快速导读进行中，请稍候...' : isAbstractOnly ? '本页仅提供摘要与 PDF，正在基于摘要分析，请稍候...' : '正在分析全文，请稍候...'}</p>`;
+        setStatus(isQuick ? '正在快速导读（摘要+目录+结论）...' : isAbstractOnly ? '正在基于摘要生成导读（本页无 HTML 全文，全文见 PDF）...' : '正在生成导读...');
+        switchTab('summary');
+        summaryBox.innerHTML = `${codeBannerHtml}<p>${isQuick ? '快速导读进行中，请稍候...' : isAbstractOnly ? '本页仅提供摘要与 PDF，正在基于摘要分析，请稍候...' : '正在分析全文，请稍候...'}</p>`;
 
-      const sysPrompt =
-        '你是一名资深计算机与人工智能科研学者，请用自然、专业、克制的中文学术笔记风格总结这篇论文。' +
-        '要求：\n' +
-        '1. 严禁使用“一句话定位”“核弹级”等模板词汇，严禁在标题里带括号解释。\n' +
-        '2. 严格按以下小节顺序输出：\n' +
-        '## 开源情况\n' +
-        '## 作者背景\n' +
-        '## 研究动机\n' +
-        '## 方法与核心公式\n' +
-        '## 实验与消融分析\n' +
-        '## 局限与后续思路\n' +
-        '3. 开源情况若有链接则给出，无则仅写“无代码链接”。作者背景需先列作者姓名，再结合已知学术背景及文中脚注补充所属机构与研究方向。\n' +
-        '4. 行内数学符号请使用简洁规范的 $...$ 格式（避免复杂宏）。\n' +
-        '5. ' + F.PROMPT_DENOISE;
+        const sysPrompt =
+          '你是一名资深计算机与人工智能科研学者，请用自然、专业、克制的中文学术笔记风格总结这篇论文。' +
+          '要求：\n' +
+          '1. 严禁使用“一句话定位”“核弹级”等模板词汇，严禁在标题里带括号解释。\n' +
+          '2. 严格按以下小节顺序输出：\n' +
+          '## 开源情况\n' +
+          '## 作者背景\n' +
+          '## 研究动机\n' +
+          '## 方法与核心公式\n' +
+          '## 实验与消融分析\n' +
+          '## 局限与后续思路\n' +
+          '3. 开源情况若有链接则给出，无则仅写“无代码链接”。作者背景需先列作者姓名，再结合已知学术背景及文中脚注补充所属机构与研究方向。\n' +
+          '4. 行内数学符号请使用简洁规范的 $...$ 格式（避免复杂宏）。\n' +
+          '5. ' + F.PROMPT_DENOISE;
 
-      const repoHint = codeRepos.length > 0 ? codeRepos.join(' , ') : '无代码链接';
-      const userPrompt =
-        `论文标题：${title}\n` +
-        `作者信息：${authorsText || '未提取到'}\n` +
-        `代码链接：${repoHint}\n\n` +
-        `摘要：\n${abstractText}\n\n` +
-        (isQuick
-          ? `（快速导读模式：请基于以下章节目录与结论节概述全文要点）\n${bodyContent}`
-          : `${fullBodyText ? `论文全文内容：\n${fullBodyText}` : '（注：本页未提供 HTML 全文，仅有摘要，请基于摘要作答）'}`);
+        const repoHint = codeRepos.length > 0 ? codeRepos.join(' , ') : '无代码链接';
+        const userPrompt =
+          `论文标题：${title}\n` +
+          `作者信息：${authorsText || '未提取到'}\n` +
+          `代码链接：${repoHint}\n\n` +
+          `摘要：\n${abstractText}\n\n` +
+          (isQuick
+            ? `（快速导读模式：请基于以下章节目录与结论节概述全文要点）\n${bodyContent}`
+            : `${fullBodyText ? `论文全文内容：\n${fullBodyText}` : '（注：本页未提供 HTML 全文，仅有摘要，请基于摘要作答）'}`);
 
-      try {
-        const reply = await F.app.callAI(sysPrompt, userPrompt);
+        streamRenderer = createThrottledRenderer((partial) => {
+          summaryBox.innerHTML = codeBannerHtml + F.render.renderMarkdownToHTML(partial);
+        });
+
+        const reply = await F.app.callAI(sysPrompt, userPrompt, null, {
+          signal: controller.signal,
+          onDelta: (full) => streamRenderer.push(full)
+        });
+        streamRenderer.cancel();
+
         const codeLine = codeRepos.length > 0 ? `> 开源代码：${codeRepos[0]}\n` : '';
         latestMarkdown = `# ${title}\n\n> 原文链接：${location.href}\n${codeLine}\n${reply}`;
         summaryBox.innerHTML = codeBannerHtml + F.render.renderMarkdownToHTML(reply);
@@ -773,8 +885,22 @@
           source
         });
       } catch (err) {
-        summaryBox.innerHTML = `${codeBannerHtml}<p style="color:#dc2626;">生成失败：${err.message}</p>`;
+        streamRenderer?.cancel();
+        if (err?.name === 'AbortError') {
+          const partial = streamRenderer?.latestText() || '';
+          summaryBox.innerHTML = partial
+            ? codeBannerHtml + F.render.renderMarkdownToHTML(partial)
+            : `${codeBannerHtml}<p>已停止生成。</p>`;
+          setStatus('已停止生成');
+          return;
+        }
+        summaryBox.innerHTML = `${codeBannerHtml}<p style="color:#dc2626;">生成失败：${F.render.escapeHtml(err.message)}</p>`;
         setStatus(err.message, true);
+      } finally {
+        if (summaryAbortController === controller) {
+          summaryAbortController = null;
+          summaryBtn.innerText = '生成导读';
+        }
       }
     };
 
@@ -830,19 +956,21 @@
 
       translating = true;
       F.state.stopBatchFlag = false;
+      transAbortController = new AbortController();
+      const activeTransController = transAbortController;
       transBtn.innerText = '停止翻译';
       switchTab('trans');
       pdfTransOut.innerHTML = '<p>正在提取指定页文本...</p>';
 
+      let outHtml = '';
       try {
         // 先确保全文按页文本已缓存（一次解析，后续复用）
         const allPages = await F.app.getPdfPages(location.href, (i, total) => {
           setStatus(`正在解析 PDF 第 ${i}/${total} 页...`);
         });
 
-        let outHtml = '';
         for (let i = 0; i < pages.length; i++) {
-          if (F.state.stopBatchFlag) break;
+          if (F.state.stopBatchFlag || activeTransController.signal.aborted) break;
           const page = pages[i];
           setStatus(`正在翻译第 ${page} 页（${i + 1}/${pages.length}）...`);
           // 第 page 页只取 allPages[page - 1]，逐页独立，绝不跨页合并
@@ -850,23 +978,45 @@
           const chunks = splitTextChunks(pageText, 8000);
 
           // 每页渲染一个独立块，页码标签严格置于该页内容最顶部
-          outHtml += `<div class="pdf-chunk"><div class="pdf-page-tag">第 ${page} 页</div>`;
+          let pagePrefix = `${outHtml}<div class="pdf-chunk"><div class="pdf-page-tag">第 ${page} 页</div>`;
+          let pageChunksHtml = '';
           for (const chunk of chunks) {
-            if (F.state.stopBatchFlag) break;
+            if (F.state.stopBatchFlag || activeTransController.signal.aborted) break;
             const sysPrompt = '你是学术论文翻译专家。请将以下论文文本精准翻译为流畅严谨的简体中文，保留专有名词缩写，仅输出译文。' +
               F.PROMPT_DENOISE + F.PROMPT_REFERENCES;
-            const translated = await F.app.callAI(sysPrompt, chunk);
-            outHtml += F.render.renderMarkdownToHTML(translated);
+            const streamRenderer = createThrottledRenderer((partial) => {
+              pdfTransOut.innerHTML = `${pagePrefix}${pageChunksHtml}${F.render.renderMarkdownToHTML(partial)}</div>`;
+            });
+            try {
+              const translated = await F.app.callAI(sysPrompt, chunk, null, {
+                signal: activeTransController.signal,
+                onDelta: (full) => streamRenderer.push(full)
+              });
+              streamRenderer.cancel();
+              pageChunksHtml += F.render.renderMarkdownToHTML(translated);
+              pdfTransOut.innerHTML = `${pagePrefix}${pageChunksHtml}</div>`;
+            } catch (chunkErr) {
+              streamRenderer.cancel();
+              if (chunkErr?.name === 'AbortError') {
+                const partial = streamRenderer.latestText();
+                if (partial) pageChunksHtml += F.render.renderMarkdownToHTML(partial);
+                break;
+              }
+              throw chunkErr;
+            }
           }
-          outHtml += `</div>`;
+          if (pageChunksHtml) {
+            outHtml += `<div class="pdf-chunk"><div class="pdf-page-tag">第 ${page} 页</div>${pageChunksHtml}</div>`;
+          }
         }
         pdfTransOut.innerHTML = outHtml || '<p>已停止</p>';
-        setStatus(F.state.stopBatchFlag ? '已暂停翻译' : '页码翻译完成');
+        setStatus(F.state.stopBatchFlag || activeTransController.signal.aborted ? '已暂停翻译' : '页码翻译完成');
       } catch (err) {
-        pdfTransOut.innerHTML = `<p style="color:#dc2626;">翻译失败：${err.message}</p>`;
+        pdfTransOut.innerHTML = `<p style="color:#dc2626;">翻译失败：${F.render.escapeHtml(err.message)}</p>`;
         setStatus(err.message, true);
       } finally {
         translating = false;
+        if (transAbortController === activeTransController) transAbortController = null;
         transBtn.innerText = '开始翻译';
       }
     }
@@ -878,6 +1028,7 @@
       const setStatus = (m, e) => setTabStatus('trans', m, e);
       if (translating) {
         F.state.stopBatchFlag = true;
+        transAbortController?.abort();
         setStatus('正在停止...');
         return;
       }
@@ -902,13 +1053,20 @@
 
       translating = true;
       F.state.stopBatchFlag = false;
+      transAbortController = new AbortController();
+      const activeTransController = transAbortController;
       transBtn.innerText = '停止翻译';
 
-      const stopped = await F.app.translateBatch(targets, (i, total) => {
-        setStatus(`正在翻译第 ${i + 1} / ${total} 段...`);
-      });
+      const stopped = await F.app.translateBatch(
+        targets,
+        (i, total) => {
+          setStatus(`正在翻译第 ${i + 1} / ${total} 段...`);
+        },
+        activeTransController.signal
+      );
 
       translating = false;
+      if (transAbortController === activeTransController) transAbortController = null;
       transBtn.innerText = '开始翻译';
       setStatus(stopped ? '已暂停翻译' : '翻译完成');
     };
