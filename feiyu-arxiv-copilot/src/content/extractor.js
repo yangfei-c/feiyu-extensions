@@ -153,10 +153,12 @@
   }
 
   // 从当前网页真实 DOM 动态识别章节，返回 [{ id, title, elements }]。
-  // 严禁写死/编造章节；兼容 arXiv/ar5iv 与 ScienceDirect。
+  // 严禁写死/编造章节；兼容 arXiv/ar5iv、ScienceDirect 及其他主流学术网站。
   function extractSections() {
-    if (isScienceDirectPage()) return extractScienceDirectSections();
-    return extractArxivSections();
+    const site = F.siteAdapters.detectSite();
+    if (site === 'sciencedirect') return extractScienceDirectSections();
+    if (site === 'arxiv') return extractArxivSections();
+    return F.siteAdapters.extractGenericSections(site);
   }
 
   function extractArxivSections() {
@@ -310,7 +312,9 @@
   }
 
   function extractPaperInfo() {
-    if (isScienceDirectPage()) return extractScienceDirectPaperInfo();
+    const site = F.siteAdapters.detectSite();
+    if (site === 'sciencedirect') return extractScienceDirectPaperInfo();
+    if (site !== 'arxiv') return F.siteAdapters.extractGenericPaperInfo(site, detectCodeRepos);
 
     const isHtmlPaper = window.FeiyuArxiv.state.isHtmlPaper;
 
@@ -369,7 +373,9 @@
   }
 
   function getTranslatableParagraphs() {
-    if (isScienceDirectPage()) return getScienceDirectTranslatableParagraphs();
+    const site = F.siteAdapters.detectSite();
+    if (site === 'sciencedirect') return getScienceDirectTranslatableParagraphs();
+    if (site !== 'arxiv') return F.siteAdapters.getGenericTranslatableParagraphs(site);
 
     const isHtmlPaper = window.FeiyuArxiv.state.isHtmlPaper;
     if (!isHtmlPaper) {
@@ -410,7 +416,7 @@
       }
       return link ? link.href : null;
     }
-    return null;
+    return F.siteAdapters.getGenericPdfUrl(F.siteAdapters.detectSite());
   }
 
   F.extractor = {

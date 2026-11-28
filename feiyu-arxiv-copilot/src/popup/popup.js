@@ -13,6 +13,55 @@
   const keyInp = document.getElementById('p-key');
   const msgEl = document.getElementById('p-msg');
   const countEl = document.getElementById('h-count');
+  const searchInp = document.getElementById('h-search');
+  const historyListEl = document.getElementById('h-list');
+  let cachedHistory = [];
+
+  function getFilteredHistory() {
+    const keyword = (searchInp?.value || '').trim().toLowerCase();
+    if (!keyword) return cachedHistory;
+    return cachedHistory.filter(
+      (item) =>
+        (item.title || '').toLowerCase().includes(keyword) ||
+        (item.authors || '').toLowerCase().includes(keyword) ||
+        (item.source || '').toLowerCase().includes(keyword)
+    );
+  }
+
+  function renderHistoryList() {
+    const filtered = getFilteredHistory();
+    countEl.innerText = String(filtered.length);
+    if (!historyListEl) return;
+    historyListEl.innerHTML = '';
+    if (!filtered.length) {
+      historyListEl.innerHTML = '<div style="color:#94a3b8;padding:4px 0;">暂无匹配记录</div>';
+      return;
+    }
+    filtered.slice(0, 30).forEach((item) => {
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex;align-items:center;gap:6px;padding:4px 0;border-bottom:1px dashed #e2e8f0;';
+      const link = document.createElement('a');
+      link.href = item.url || '#';
+      link.target = '_blank';
+      link.innerText = item.title || item.arxivId || '(无标题)';
+      link.title = item.title || '';
+      link.style.cssText = 'flex:1;color:#1e293b;text-decoration:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
+      const delBtn = document.createElement('button');
+      delBtn.innerText = '删';
+      delBtn.style.cssText = 'flex:none;width:auto;padding:2px 6px;font-size:10.5px;background:#f1f5f9;color:#64748b;margin:0;';
+      delBtn.onclick = () => {
+        cachedHistory = cachedHistory.filter((h) => h.arxivId !== item.arxivId);
+        chrome.storage.local.set({ readingHistory: cachedHistory }, () => {
+          renderHistoryList();
+          msgEl.innerText = '已删除该条记录';
+        });
+      };
+      row.append(link, delBtn);
+      historyListEl.appendChild(row);
+    });
+  }
+
+  if (searchInp) searchInp.addEventListener('input', renderHistoryList);
 
   function fillModels(prov, selected) {
     const cfg = PROVIDERS[prov] || PROVIDERS.deepseek;
@@ -37,8 +86,8 @@
     fillModels(p, cfg.model);
     urlInp.value = cfg.apiUrl || PROVIDERS[p]?.url || '';
     keyInp.value = cfg.apiKey || '';
-    const hist = Array.isArray(cfg.readingHistory) ? cfg.readingHistory : [];
-    countEl.innerText = hist.length;
+    cachedHistory = Array.isArray(cfg.readingHistory) ? cfg.readingHistory : [];
+    renderHistoryList();
   });
 
   showPanelCheck.onchange = () => {
@@ -74,38 +123,26 @@
     );
   };
 
-  // 导出全部已读论文为 Markdown 笔记合集
-  document.getElementById('h-export-md').onclick = () => {
-    chrome.storage.local.get(['readingHistory'], (res) => {
-      const hist = Array.isArray(res.readingHistory) ? res.readingHistory : [];
-      const result = F.export.exportMarkdown(hist);
-      if (!result.ok) {
-        msgEl.innerText = result.message;
-        return;
-      }
-      F.export.downloadFile(result.filename, result.content, result.mimeType);
+  // 导出已读论文（支持按搜索筛选结果导出）
+  function runExport(exporter) {
+    const result = exporter(getFilteredHistory());
+    if (!result.ok) {
       msgEl.innerText = result.message;
-    });
-  };
+      return;
+    }
+    F.export.downloadFile(result.filename, result.content, result.mimeType);
+    msgEl.innerText = result.message;
+  }
 
-  // 导出为 BibTeX 格式，可直接拖入 Zotero 导入文献库
-  document.getElementById('h-export-bib').onclick = () => {
-    chrome.storage.local.get(['readingHistory'], (res) => {
-      const hist = Array.isArray(res.readingHistory) ? res.readingHistory : [];
-      const result = F.export.exportBibTeX(hist);
-      if (!result.ok) {
-        msgEl.innerText = result.message;
-        return;
-      }
-      F.export.downloadFile(result.filename, result.content, result.mimeType);
-      msgEl.innerText = result.message;
-    });
-  };
+  document.getElementById('h-export-md').onclick = () => runExport(F.export.exportMarkdown);
+  document.getElementById('h-export-obs').onclick = () => runExport(F.export.exportObsidian);
+  document.getElementById('h-export-bib').onclick = () => runExport(F.export.exportBibTeX);
 
   document.getElementById('h-clear').onclick = (e) => {
     e.preventDefault();
+    cachedHistory = [];
     chrome.storage.local.set({ readingHistory: [] }, () => {
-      countEl.innerText = '0';
+      renderHistoryList();
       msgEl.innerText = '已清空阅读记录';
     });
   };

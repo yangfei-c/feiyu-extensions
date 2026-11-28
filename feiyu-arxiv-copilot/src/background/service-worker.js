@@ -6,7 +6,11 @@ const PDF_HOST_ALLOWLIST = new Set([
   'arxiv.org',
   'ar5iv.labs.arxiv.org',
   'www.sciencedirect.com',
-  'ars.els-cdn.com'
+  'ars.els-cdn.com',
+  'www.nature.com',
+  'ieeexplore.ieee.org',
+  'dl.acm.org',
+  'openreview.net'
 ]);
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
@@ -68,12 +72,18 @@ chrome.runtime.onConnect.addListener((port) => {
   });
 });
 
-// 右键划词菜单（仅限学术论文网站）
+// 右键划词菜单（仅限学术论文网站与本地 PDF）
 const CTX_DOC_PATTERNS = [
   'https://arxiv.org/*',
   'https://ar5iv.labs.arxiv.org/*',
   'https://www.sciencedirect.com/*',
-  'https://*.sciencedirectassets.com/*'
+  'https://*.sciencedirectassets.com/*',
+  'https://pubmed.ncbi.nlm.nih.gov/*',
+  'https://www.nature.com/*',
+  'https://ieeexplore.ieee.org/*',
+  'https://dl.acm.org/*',
+  'https://openreview.net/*',
+  'file:///*.pdf'
 ];
 
 const CTX_MENUS = [
@@ -144,7 +154,7 @@ function formatAiError(err) {
 }
 
 function buildAiRequestBody(payload, stream) {
-  const { model, systemPrompt, userPrompt, imageDataUrl } = payload || {};
+  const { model, systemPrompt, userPrompt, imageDataUrl, history } = payload || {};
   let targetModel = model || 'deepseek-flash';
   if (imageDataUrl && targetModel === 'deepseek-v4-pro') {
     targetModel = 'deepseek-flash';
@@ -156,12 +166,19 @@ function buildAiRequestBody(payload, stream) {
       ]
     : userPrompt;
 
+  const historyMessages = Array.isArray(history)
+    ? history
+        .filter((m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')
+        .slice(-10)
+    : [];
+
   return {
     model: targetModel,
     temperature: 0.2,
     stream,
     messages: [
       { role: 'system', content: systemPrompt },
+      ...historyMessages,
       { role: 'user', content: userContent }
     ]
   };

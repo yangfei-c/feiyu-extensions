@@ -13,6 +13,55 @@
   const keyInp = document.getElementById('p-key');
   const msgEl = document.getElementById('p-msg');
   const countEl = document.getElementById('h-count');
+  const searchInp = document.getElementById('h-search');
+  const noteListEl = document.getElementById('h-list');
+  let cachedNotes = [];
+
+  function getFilteredNotes() {
+    const keyword = (searchInp?.value || '').trim().toLowerCase();
+    if (!keyword) return cachedNotes;
+    return cachedNotes.filter(
+      (n) =>
+        (n.title || '').toLowerCase().includes(keyword) ||
+        (n.upName || '').toLowerCase().includes(keyword) ||
+        (n.bvid || '').toLowerCase().includes(keyword)
+    );
+  }
+
+  function renderNoteList() {
+    const filtered = getFilteredNotes();
+    countEl.innerText = String(filtered.length);
+    if (!noteListEl) return;
+    noteListEl.innerHTML = '';
+    if (!filtered.length) {
+      noteListEl.innerHTML = '<div style="color:#94a3b8;padding:4px 0;">暂无匹配笔记</div>';
+      return;
+    }
+    filtered.slice(0, 30).forEach((note) => {
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex;align-items:center;gap:6px;padding:4px 0;border-bottom:1px dashed #e2e8f0;';
+      const link = document.createElement('a');
+      link.href = note.url || '#';
+      link.target = '_blank';
+      link.innerText = note.title || note.bvid || '(无标题)';
+      link.title = `${note.title || ''} · ${note.upName || ''}`;
+      link.style.cssText = 'flex:1;color:#1e293b;text-decoration:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
+      const delBtn = document.createElement('button');
+      delBtn.innerText = '删';
+      delBtn.style.cssText = 'flex:none;width:auto;padding:2px 6px;font-size:10.5px;background:#f1f5f9;color:#64748b;margin:0;';
+      delBtn.onclick = () => {
+        cachedNotes = cachedNotes.filter((item) => !(item.bvid === note.bvid && item.p === note.p));
+        chrome.storage.local.set({ [STORAGE_KEYS.notes]: cachedNotes }, () => {
+          renderNoteList();
+          msgEl.innerText = '已删除该条笔记';
+        });
+      };
+      row.append(link, delBtn);
+      noteListEl.appendChild(row);
+    });
+  }
+
+  if (searchInp) searchInp.addEventListener('input', renderNoteList);
 
   function fillModels(prov, selected) {
     const cfg = PROVIDERS[prov] || PROVIDERS.deepseek;
@@ -39,8 +88,8 @@
       fillModels(p, cfg.model);
       urlInp.value = cfg.apiUrl || PROVIDERS[p]?.url || '';
       keyInp.value = cfg.apiKey || '';
-      const notes = Array.isArray(cfg[STORAGE_KEYS.notes]) ? cfg[STORAGE_KEYS.notes] : [];
-      countEl.innerText = notes.length;
+      cachedNotes = Array.isArray(cfg[STORAGE_KEYS.notes]) ? cfg[STORAGE_KEYS.notes] : [];
+      renderNoteList();
     }
   );
 
@@ -77,24 +126,22 @@
     );
   };
 
-  // 导出全部视频笔记为 Markdown
+  // 导出视频笔记为 Markdown（支持按搜索结果导出）
   document.getElementById('h-export-md').onclick = () => {
-    chrome.storage.local.get([STORAGE_KEYS.notes], (res) => {
-      const notes = Array.isArray(res[STORAGE_KEYS.notes]) ? res[STORAGE_KEYS.notes] : [];
-      const result = F.export.exportMarkdown(notes);
-      if (!result.ok) {
-        msgEl.innerText = result.message;
-        return;
-      }
-      F.export.downloadFile(result.filename, result.content, result.mimeType);
+    const result = F.export.exportMarkdown(getFilteredNotes());
+    if (!result.ok) {
       msgEl.innerText = result.message;
-    });
+      return;
+    }
+    F.export.downloadFile(result.filename, result.content, result.mimeType);
+    msgEl.innerText = result.message;
   };
 
   document.getElementById('h-clear').onclick = (e) => {
     e.preventDefault();
+    cachedNotes = [];
     chrome.storage.local.set({ [STORAGE_KEYS.notes]: [] }, () => {
-      countEl.innerText = '0';
+      renderNoteList();
       msgEl.innerText = '已清空笔记记录';
     });
   };

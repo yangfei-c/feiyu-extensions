@@ -86,9 +86,47 @@
     };
   }
 
+  // 导出为 Obsidian 友好格式（带 YAML Frontmatter，方便双链与属性检索）
+  function exportObsidian(hist) {
+    if (hist.length === 0) {
+      return { ok: false, message: '暂无已读记录，请先在论文页生成导读' };
+    }
+    const yamlStr = (val) => JSON.stringify(String(val || ''));
+    const md = hist
+      .map((item) => {
+        const dateIso = new Date(item.readAt || Date.now()).toISOString().slice(0, 10);
+        const frontmatter = [
+          '---',
+          `title: ${yamlStr(item.title)}`,
+          `authors: ${yamlStr(item.authors || '')}`,
+          `source: ${yamlStr(item.source || 'arxiv')}`,
+          item.year ? `year: ${item.year}` : '',
+          item.journal ? `journal: ${yamlStr(item.journal)}` : '',
+          item.doi ? `doi: ${yamlStr(item.doi)}` : '',
+          `url: ${yamlStr(item.url || '')}`,
+          item.codeRepo ? `code: ${yamlStr(item.codeRepo)}` : '',
+          `read_date: ${dateIso}`,
+          'tags: [paper, feiyu]',
+          '---'
+        ]
+          .filter(Boolean)
+          .join('\n');
+        return `${frontmatter}\n\n# ${item.title}\n\n${item.summary || ''}\n`;
+      })
+      .join('\n---\n\n');
+    return {
+      ok: true,
+      filename: 'feiyu-obsidian-papers.md',
+      content: md,
+      mimeType: 'text/markdown;charset=utf-8',
+      message: `已导出 ${hist.length} 篇 Obsidian 笔记`
+    };
+  }
+
   F.export = {
     downloadFile,
     exportMarkdown,
+    exportObsidian,
     exportBibTeX
   };
 })();

@@ -11,7 +11,10 @@
     location.pathname.startsWith('/html/') || location.hostname.includes('ar5iv');
   const isScienceDirect = /(^|\.)sciencedirect\.com$/i.test(location.hostname);
   const isPdfPage =
-    location.pathname.startsWith('/pdf/') || location.hostname.includes('sciencedirectassets.com');
+    location.protocol === 'file:' ||
+    location.pathname.startsWith('/pdf/') ||
+    (location.hostname.includes('openreview.net') && location.pathname.startsWith('/pdf')) ||
+    location.hostname.includes('sciencedirectassets.com');
   const state = {
     isHtmlPaper,
     isScienceDirect,
@@ -20,6 +23,7 @@
     translationsHidden: false,
     transMode: 'visible',
     guideMode: 'quick',
+    guidePerspective: 'standard',
     pdfPages: [],
     pdfPending: null
   };
@@ -32,7 +36,7 @@
   }
 
   function callAI(systemPrompt, userPrompt, imageDataUrl = null, options = {}) {
-    const { onDelta, signal } = options || {};
+    const { onDelta, signal, history } = options || {};
     return new Promise((resolve, reject) => {
       if (signal?.aborted) {
         reject(makeAbortError());
@@ -116,7 +120,7 @@
         try {
           port.postMessage({
             type: 'START',
-            payload: { url, apiKey, model, systemPrompt, userPrompt, imageDataUrl }
+            payload: { url, apiKey, model, systemPrompt, userPrompt, imageDataUrl, history }
           });
         } catch (err) {
           finish(reject, new Error(err?.message || '发送请求失败'));

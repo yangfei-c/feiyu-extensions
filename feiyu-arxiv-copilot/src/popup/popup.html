@@ -43,15 +43,18 @@
       <span>已读论文记录：<span id="h-count">0</span> 篇</span>
       <a href="#" id="h-clear" style="font-size:11px;color:#94a3b8;text-decoration:none;">清空</a>
     </div>
+    <input id="h-search" type="text" placeholder="按标题 / 作者搜索已读论文..." style="margin:6px 0;" />
+    <div id="h-list" style="max-height:130px;overflow-y:auto;margin-bottom:6px;font-size:11.5px;"></div>
     <div class="btn-row">
-      <button id="h-export-md" class="sec" style="flex:1;">导出 Markdown</button>
-      <button id="h-export-bib" class="sec" style="flex:1;">导出 BibTeX (Zotero)</button>
+      <button id="h-export-md" class="sec" style="flex:1;">Markdown</button>
+      <button id="h-export-obs" class="sec" style="flex:1;">Obsidian</button>
+      <button id="h-export-bib" class="sec" style="flex:1;">BibTeX</button>
     </div>
   </div>
 
   <div class="notice">
-    适用范围：支持 arXiv 与 ScienceDirect 论文页面。<br />
-    模型说明：需自行配置模型 API Key；密钥与阅读记录均仅保存在本地浏览器，不经过任何第三方服务器。
+    适用范围：arXiv、ScienceDirect、PubMed、Nature、IEEE、ACM、OpenReview 及本地 PDF。<br />
+    模型说明：需自行配置 API Key；密钥与阅读记录仅保存在本地浏览器。
   </div>
 
   <div class="links">

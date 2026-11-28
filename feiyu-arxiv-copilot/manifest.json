@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "飞羽 · 学术论文助手",
   "version": "4.1.1",
-  "description": "支持 arXiv、ScienceDirect 及 PDF 论文页面，提供双语对照翻译、结构化导读、划词问答与阅读记录导出（需用户自行接入 API Key）",
+  "description": "支持 arXiv、ScienceDirect、PubMed、Nature、IEEE、ACM、OpenReview 及本地 PDF，提供多视角导读、双语翻译、公式转 LaTeX 与阅读记录导出（需用户自行接入 API Key）",
   "author": "YangFei",
   "icons": {
     "16": "icons/icon16.png",
@@ -28,7 +28,12 @@
     "https://arxiv.org/*",
     "https://www.sciencedirect.com/*",
     "https://*.sciencedirectassets.com/*",
-    "https://ars.els-cdn.com/*"
+    "https://ars.els-cdn.com/*",
+    "https://pubmed.ncbi.nlm.nih.gov/*",
+    "https://www.nature.com/*",
+    "https://ieeexplore.ieee.org/*",
+    "https://dl.acm.org/*",
+    "https://openreview.net/*"
   ],
   "optional_host_permissions": [
     "https://*/*"
@@ -44,13 +49,24 @@
         "https://arxiv.org/pdf/*",
         "https://ar5iv.labs.arxiv.org/*",
         "https://www.sciencedirect.com/science/article/*",
-        "https://*.sciencedirectassets.com/*"
+        "https://*.sciencedirectassets.com/*",
+        "https://pubmed.ncbi.nlm.nih.gov/*",
+        "https://www.nature.com/articles/*",
+        "https://ieeexplore.ieee.org/document/*",
+        "https://dl.acm.org/doi/*",
+        "https://openreview.net/forum*",
+        "https://openreview.net/pdf*",
+        "file:///*.pdf"
       ],
       "js": [
         "src/config/constants.js",
+        "src/content/prompts.js",
         "src/content/render.js",
+        "src/content/site-adapters.js",
         "src/content/extractor.js",
         "src/content/pdf.js",
+        "src/content/panel-template.js",
+        "src/content/selection-tools.js",
         "src/content/panel.js",
         "src/content/index.js"
       ],
@@ -68,7 +84,13 @@
         "https://arxiv.org/*",
         "https://ar5iv.labs.arxiv.org/*",
         "https://www.sciencedirect.com/*",
-        "https://*.sciencedirectassets.com/*"
+        "https://*.sciencedirectassets.com/*",
+        "https://pubmed.ncbi.nlm.nih.gov/*",
+        "https://www.nature.com/*",
+        "https://ieeexplore.ieee.org/*",
+        "https://dl.acm.org/*",
+        "https://openreview.net/*",
+        "file:///*"
       ]
     }
   ]

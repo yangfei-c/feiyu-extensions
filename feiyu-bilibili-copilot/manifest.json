@@ -52,6 +52,9 @@
         "src/config/constants.js",
         "src/content/api.js",
         "src/content/render.js",
+        "src/content/ai-client.js",
+        "src/content/frames.js",
+        "src/content/panel-template.js",
         "src/content/panel.js",
         "src/content/index.js"
       ],

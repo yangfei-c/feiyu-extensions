@@ -93,7 +93,7 @@ function formatAiError(err) {
 }
 
 function buildAiRequestBody(payload, stream) {
-  const { model, systemPrompt, userPrompt, imageDataUrl } = payload || {};
+  const { model, systemPrompt, userPrompt, imageDataUrl, history } = payload || {};
   let targetModel = model || 'deepseek-flash';
   // 图像输入需要支持视觉的模型；deepseek-v4-pro 不支持图片时回退到 deepseek-flash
   if (imageDataUrl && targetModel === 'deepseek-v4-pro') {
@@ -107,12 +107,19 @@ function buildAiRequestBody(payload, stream) {
       ]
     : userPrompt;
 
+  const historyMessages = Array.isArray(history)
+    ? history
+        .filter((m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')
+        .slice(-10)
+    : [];
+
   return {
     model: targetModel,
     temperature: 0.2,
     stream,
     messages: [
       { role: 'system', content: systemPrompt },
+      ...historyMessages,
       { role: 'user', content: userContent }
     ]
   };

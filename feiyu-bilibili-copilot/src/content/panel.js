@@ -20,105 +20,7 @@
       css = '';
     }
 
-    shadow.innerHTML = `
-      <style>${css}</style>
-      <div class="card" id="main-card">
-        <div class="header" id="drag-header">
-          <div class="title-wrap">
-            <div class="title">飞羽 · B站学习助手</div>
-            <div class="title-video" id="hdr-video">正在读取视频信息...</div>
-          </div>
-          <div class="actions">
-            <span id="btn-wide" title="全高侧边栏 / 紧凑浮窗">⤢</span>
-            <span id="btn-cfg" title="模型设置">⚙</span>
-            <span id="btn-min" title="折叠">—</span>
-            <span id="btn-hide" title="隐藏面板（可在右上角扩展图标重新开启）">✕</span>
-          </div>
-        </div>
-        <div class="tabs" id="tabs">
-          <button class="tab active" data-tab="summary">总结</button>
-          <button class="tab" data-tab="reply">热评</button>
-          <button class="tab" data-tab="qa">问答</button>
-        </div>
-        <div class="body" id="panel-body">
-          <div class="cfg-box" id="cfg-box">
-            <label>服务商</label>
-            <select id="sel-provider">
-              <option value="deepseek">DeepSeek</option>
-              <option value="openai">OpenAI</option>
-              <option value="custom">自定义接口</option>
-            </select>
-            <label>模型</label>
-            <select id="sel-model"></select>
-            <div id="custom-url-wrap" style="display:none;">
-              <label>接口地址</label>
-              <input id="inp-url" type="text" placeholder="https://xxx/v1/chat/completions" />
-              <label>自定义模型名（留空则用上方所选）</label>
-              <input id="inp-custom-model" type="text" placeholder="例如 deepseek-v4-pro" />
-            </div>
-            <label>API Key</label>
-            <input id="inp-key" type="password" placeholder="sk-..." />
-            <button class="btn-primary btn-block" id="btn-save-cfg">保存配置</button>
-          </div>
-
-          <div class="video-info" id="video-info">
-            <div class="vi-title" id="vi-title">正在读取视频信息...</div>
-            <div class="vi-meta" id="vi-meta"></div>
-          </div>
-
-          <div class="tab-panel active" id="tab-summary">
-            <div class="status" id="status-summary">就绪</div>
-            <div class="hint" id="sub-hint">
-              请先在 B 站右上角登录账号以读取 AI 字幕（或点击下方按钮尝试用弹幕生成概览）。
-              <div><button class="hint-btn" id="btn-danmaku">用弹幕生成概览</button></div>
-            </div>
-            <button class="btn-primary btn-block" id="btn-summary">生成总结</button>
-            <div class="summary-box" id="summary-box"></div>
-            <button class="btn-outline" id="btn-copy-md" style="display:none;">复制 Markdown 笔记</button>
-            <div class="debug-box" id="debug-box" style="display:none;">
-              <div class="debug-head" id="debug-toggle">排查信息（点击展开）</div>
-              <pre id="debug-content" style="display:none;"></pre>
-            </div>
-            <div class="subs-row" id="subs-row" style="display:none;">
-              <button class="btn-ghost" id="btn-toggle-subs" style="flex:1;">查看原文字幕</button>
-              <button class="btn-ghost" id="btn-copy-subs" style="flex:none;">复制全部</button>
-            </div>
-            <div class="subs-list" id="subs-list" style="display:none;"></div>
-          </div>
-
-          <div class="tab-panel" id="tab-reply">
-            <div class="status" id="status-reply"></div>
-            <button class="btn-primary btn-block" id="btn-load-comments">拉取高赞评论</button>
-            <div class="comment-list" id="comment-list"></div>
-            <button class="btn-ghost btn-block" id="btn-summarize-comments">AI 提炼课代表笔记</button>
-            <div class="summary-box" id="reply-summary"></div>
-          </div>
-
-          <div class="tab-panel" id="tab-qa">
-            <div class="status" id="status-qa"></div>
-            <div class="qa-box">
-              <div class="qa-head">
-                <strong>视频问答</strong>
-                <span id="qa-clear" style="cursor:pointer;color:#94a3b8;">✕</span>
-              </div>
-              <div class="qa-context" id="qa-context">已读取字幕后将作为问答上下文</div>
-              <div class="qa-paste-hint">在输入框内按 Ctrl + V 可粘贴视频截图，随问题一起发送</div>
-              <div class="qa-img-wrap" id="qa-img-wrap" style="display:none;">
-                <img id="qa-img" class="qa-img-preview" alt="截图预览" />
-                <span id="qa-img-clear" class="qa-img-clear">移除截图</span>
-              </div>
-              <div class="qa-input-row">
-                <input id="qa-input" type="text" placeholder="就视频内容提问，如：第 3 分钟讲了什么" />
-                <button class="btn-primary" id="qa-send">提问</button>
-              </div>
-              <div class="qa-answer" id="qa-answer"></div>
-            </div>
-          </div>
-
-          <div class="footer-note">支持 bilibili.com 视频页 · 需自行配置模型 API Key</div>
-        </div>
-      </div>
-    `;
+    shadow.innerHTML = F.panelTemplate.buildPanelHtml(css);
 
     const $ = (sel) => shadow.querySelector(sel);
     const cardEl = $('#main-card');
@@ -141,11 +43,17 @@
     const qaImgWrap = $('#qa-img-wrap');
     const qaImg = $('#qa-img');
     const qaImgClear = $('#qa-img-clear');
+    const summaryActions = $('#summary-actions');
+    const captureFramesBtn = $('#btn-capture-frames');
+    const insertFrameBtn = $('#btn-insert-frame');
+    const exportHtmlBtn = $('#btn-export-html');
     const copyMdBtn = $('#btn-copy-md');
+    const summaryModeButtons = Array.from(shadow.querySelectorAll('[data-summary-mode]'));
     const debugBox = $('#debug-box');
     const debugContent = $('#debug-content');
     const debugToggle = $('#debug-toggle');
     const subsRow = $('#subs-row');
+    const subsSearch = $('#subs-search');
     const btnToggleSubs = $('#btn-toggle-subs');
     const btnCopySubs = $('#btn-copy-subs');
     const subsList = $('#subs-list');
@@ -209,10 +117,21 @@
     let currentSubtitles = [];
     let subsExpanded = false;
 
-    function renderSubtitleRows() {
+    function renderSubtitleRows(keyword = '') {
       if (!currentSubtitles.length) return;
+      const query = String(keyword || '').trim().toLowerCase();
+      const matched = query
+        ? currentSubtitles.filter((line) => (line.content || '').toLowerCase().includes(query))
+        : currentSubtitles;
       const frag = document.createDocumentFragment();
-      for (const line of currentSubtitles) {
+      if (!matched.length) {
+        const empty = document.createElement('div');
+        empty.className = 'sub-item';
+        empty.style.color = '#94a3b8';
+        empty.innerText = '未找到包含该关键词的字幕';
+        frag.appendChild(empty);
+      }
+      for (const line of matched) {
         const row = document.createElement('div');
         row.className = 'sub-item';
         const btn = document.createElement('button');
@@ -231,6 +150,10 @@
       subsList.appendChild(frag);
     }
 
+    subsSearch.addEventListener('input', () => {
+      if (subsExpanded) renderSubtitleRows(subsSearch.value);
+    });
+
     subsList.addEventListener('click', (e) => {
       const btn = e.target.closest('.ts-btn');
       if (!btn) return;
@@ -246,7 +169,8 @@
         return;
       }
       subsExpanded = !subsExpanded;
-      if (subsExpanded && !subsList.childElementCount) renderSubtitleRows();
+      if (subsExpanded) renderSubtitleRows(subsSearch.value);
+      subsSearch.style.display = subsExpanded ? 'block' : 'none';
       subsList.style.display = subsExpanded ? 'block' : 'none';
       btnToggleSubs.innerText = subsExpanded
         ? `收起原文字幕（${currentSubtitles.length} 条）`
@@ -440,6 +364,13 @@
     const replySummaryBtn = $('#btn-summarize-comments');
     const qaSendBtn = $('#qa-send');
 
+    summaryModeButtons.forEach((btn) => {
+      btn.onclick = () => {
+        F.state.summaryMode = btn.dataset.summaryMode || 'summary';
+        summaryModeButtons.forEach((b) => b.classList.toggle('active', b === btn));
+      };
+    });
+
     summaryBtn.onclick = () => F.app.generateSummary();
     $('#btn-danmaku').onclick = () => F.app.generateSummary({ useDanmaku: true });
     $('#btn-load-comments').onclick = () => F.app.loadComments();
@@ -449,14 +380,86 @@
       if (e.key === 'Enter') F.app.askQuestion(qaInput.value, qaImageDataUrl);
     });
     $('#qa-clear').onclick = () => {
+      F.app.clearQaHistory();
       qaAnswer.innerHTML = '';
       qaInput.value = '';
       setQaImage('');
+      setStatusFor('qa', '已清空当前视频问答');
     };
+    let frameAbortController = null;
+
+    captureFramesBtn.onclick = async () => {
+      if (frameAbortController) {
+        frameAbortController.abort();
+        setStatusFor('summary', '正在停止截帧...');
+        return;
+      }
+      const items = F.frames.collectOutlineTimestamps(summaryBox, 15);
+      if (!items.length) {
+        setStatusFor('summary', '总结中未识别到可截帧的时间戳', true);
+        return;
+      }
+      const controller = new AbortController();
+      frameAbortController = controller;
+      captureFramesBtn.innerText = '停止截帧';
+      try {
+        const res = await F.frames.captureBatch(items, {
+          signal: controller.signal,
+          onProgress: (cur, total, sec) => {
+            setStatusFor('summary', `正在静默截取 PPT 画面（${cur}/${total} · ${F.api.formatTime(sec)}）...`);
+          },
+          onFrame: (item, dataUrl) => {
+            F.frames.mountFrameCard(item.anchorEl, item.sec, dataUrl, {
+              onStatus: (m, isErr) => setStatusFor('summary', m, isErr)
+            });
+          }
+        });
+        setStatusFor(
+          'summary',
+          res.aborted
+            ? `已停止截帧（已截取 ${res.captured}/${res.total} 张）`
+            : `已补全 ${res.captured} 张视频画面，可点击「导出图文讲义」`
+        );
+      } catch (err) {
+        setStatusFor('summary', err.message || '截帧失败', true);
+      } finally {
+        if (frameAbortController === controller) {
+          frameAbortController = null;
+          captureFramesBtn.innerText = '补全 PPT 截图';
+        }
+      }
+    };
+
+    insertFrameBtn.onclick = () => {
+      try {
+        const video = F.api.getVideoEl();
+        const dataUrl = F.frames.captureCurrentFrame(video);
+        const sec = Math.floor(video.currentTime || 0);
+        const holder = document.createElement('div');
+        holder.className = 'manual-frame-holder';
+        summaryBox.appendChild(holder);
+        F.frames.mountFrameCard(holder, sec, dataUrl, {
+          onStatus: (m, isErr) => setStatusFor('summary', m, isErr)
+        });
+        setStatusFor('summary', `已插入 ${F.api.formatTime(sec)} 处的当前画面`);
+      } catch (err) {
+        setStatusFor('summary', err.message || '截取当前画面失败', true);
+      }
+    };
+
+    exportHtmlBtn.onclick = () => {
+      try {
+        F.frames.exportHandoutHtml({ video: F.state.video, summaryEl: summaryBox });
+        setStatusFor('summary', '已导出离线图文讲义（双击打开，Ctrl+P 可存 PDF）');
+      } catch (err) {
+        setStatusFor('summary', err.message || '导出失败', true);
+      }
+    };
+
     copyMdBtn.onclick = async () => {
       if (!latestMarkdown) return;
       await navigator.clipboard.writeText(latestMarkdown);
-      setStatus('已复制 Markdown 笔记');
+      setStatusFor('summary', '已复制 Markdown 笔记');
     };
 
     // —— 供 index.js 调用的渲染方法 ——
@@ -503,7 +506,7 @@
       renderSummary(html, markdown) {
         summaryBox.innerHTML = html || '';
         latestMarkdown = markdown || '';
-        copyMdBtn.style.display = markdown ? 'block' : 'none';
+        summaryActions.classList.toggle('show', Boolean(markdown));
       },
 
       // 打印实际请求用到的 bvid / aid / cid / subtitle_url 与前两句字幕（默认折叠，不占版面）
@@ -523,6 +526,8 @@
       setSubtitles(list) {
         currentSubtitles = Array.isArray(list) ? list : [];
         subsExpanded = false;
+        subsSearch.value = '';
+        subsSearch.style.display = 'none';
         subsList.innerHTML = '';
         subsList.style.display = 'none';
         if (currentSubtitles.length) {
@@ -569,17 +574,20 @@
       },
 
       resetForNewVideo() {
+        frameAbortController?.abort();
         summaryBox.innerHTML = '';
         replySummary.innerHTML = '';
         commentList.innerHTML = '';
         qaAnswer.innerHTML = '';
         qaContext.innerText = '已读取字幕后将作为问答上下文';
         latestMarkdown = '';
-        copyMdBtn.style.display = 'none';
+        summaryActions.classList.remove('show');
         debugContent.textContent = '';
         debugBox.style.display = 'none';
         currentSubtitles = [];
         subsExpanded = false;
+        subsSearch.value = '';
+        subsSearch.style.display = 'none';
         subsList.innerHTML = '';
         subsList.style.display = 'none';
         subsRow.style.display = 'none';
