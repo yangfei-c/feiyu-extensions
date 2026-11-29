@@ -3,7 +3,7 @@ name: Build & Sync Extensions to Chrome Web Store
 # 工作流策略：
 # 1. push 到 main：只执行全量校验（manifest + 引用路径 + JS 语法 + PROVIDERS 一致性）并生成干净 zip 构件，不自动提交商店审核。
 # 2. 手动 workflow_dispatch 或推送 v* 标签：按所选模式上传到 Chrome Web Store（draft 仅上传草稿 / publish 上传并提交审核），
-#    在 publish 模式下同时自动发布/更新 GitHub Release 压缩包，保持手动安装包与商店版本同步。
+#    在 v* 标签下同时自动发布/更新 GitHub Release 压缩包，保持手动安装包与商店版本同步。
 
 on:
   workflow_dispatch:
@@ -18,7 +18,7 @@ on:
           - feiyu-arxiv-copilot
           - feiyu-bilibili-copilot
       action:
-        description: '发布模式（draft 仅上传草稿，publish 上传并提审 + 同步 Release）'
+        description: '发布模式（draft 仅上传草稿，publish 上传并提审）'
         required: true
         default: 'publish'
         type: choice
@@ -27,10 +27,6 @@ on:
           - draft
   push:
     branches: [main]
-    paths:
-      - 'feiyu-arxiv-copilot/**'
-      - 'feiyu-bilibili-copilot/**'
-      - 'scripts/**'
     tags:
       - 'v*'
 
@@ -41,8 +37,8 @@ jobs:
   validate:
     runs-on: ubuntu-latest
     outputs:
-      arxiv: ${{ steps.filter.outputs.arxiv }}
-      bilibili: ${{ steps.filter.outputs.bilibili }}
+      targets: ${{ steps.plan.outputs.targets }}
+      has_targets: ${{ steps.plan.outputs.has_targets }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -54,6 +50,7 @@ jobs:
 
       - uses: dorny/paths-filter@v3
         id: filter
+        if: github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/v')
         with:
           filters: |
             arxiv:
@@ -61,24 +58,45 @@ jobs:
             bilibili:
               - 'feiyu-bilibili-copilot/**'
 
+      - name: 计算本次需要打包/发布的扩展列表
+        id: plan
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REF_STR: ${{ github.ref }}
+          INPUT_TARGET: ${{ inputs.target }}
+          CHANGED_ARXIV: ${{ steps.filter.outputs.arxiv }}
+          CHANGED_BILI: ${{ steps.filter.outputs.bilibili }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const all = [
+              { key: "arxiv", dir: "feiyu-arxiv-copilot", zip: "feiyu-arxiv-copilot.zip" },
+              { key: "bilibili", dir: "feiyu-bilibili-copilot", zip: "feiyu-bilibili-copilot.zip" }
+            ];
+            let selected = [];
+            if (process.env.EVENT_NAME === "workflow_dispatch") {
+              selected = process.env.INPUT_TARGET === "all"
+                ? all
+                : all.filter((x) => x.dir === process.env.INPUT_TARGET);
+            } else if ((process.env.GITHUB_REF_STR || "").startsWith("refs/tags/v")) {
+              selected = all;
+            } else {
+              if (process.env.CHANGED_ARXIV === "true") selected.push(all[0]);
+              if (process.env.CHANGED_BILI === "true") selected.push(all[1]);
+            }
+            const out = process.env.GITHUB_OUTPUT;
+            fs.appendFileSync(out, `targets=${JSON.stringify(selected)}\n`);
+            fs.appendFileSync(out, `has_targets=${selected.length > 0}\n`);
+            console.log("Selected targets:", selected.map((x) => x.dir));
+          '
+
   package-and-sync:
     needs: validate
+    if: needs.validate.outputs.has_targets == 'true'
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - key: arxiv
-            dir: feiyu-arxiv-copilot
-            zip: feiyu-arxiv-copilot.zip
-            cws_id_secret: CWS_ARXIV_ID
-          - key: bilibili
-            dir: feiyu-bilibili-copilot
-            zip: feiyu-bilibili-copilot.zip
-            cws_id_secret: CWS_BILIBILI_ID
-    if: |
-      (github.event_name == 'workflow_dispatch' && (inputs.target == 'all' || inputs.target == matrix.dir)) ||
-      startsWith(github.ref, 'refs/tags/v') ||
-      (github.event_name == 'push' && needs.validate.outputs[matrix.key] == 'true')
+        ext: ${{ fromJSON(needs.validate.outputs.targets) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -89,32 +107,32 @@ jobs:
       - name: 自动生成递增构建号并打包
         id: pack
         run: |
-          node -e "const fs=require('fs');const p='${{ matrix.dir }}/manifest.json';const m=JSON.parse(fs.readFileSync(p,'utf8'));const v=m.version.split('.');v[2]=String(process.env.GITHUB_RUN_NUMBER);m.version=v.join('.');fs.writeFileSync(p,JSON.stringify(m,null,2)+'\n');console.log('version='+m.version)" >> "$GITHUB_OUTPUT"
+          node -e "const fs=require('fs');const p='${{ matrix.ext.dir }}/manifest.json';const m=JSON.parse(fs.readFileSync(p,'utf8'));const v=m.version.split('.');v[2]=String(process.env.GITHUB_RUN_NUMBER);m.version=v.join('.');fs.writeFileSync(p,JSON.stringify(m,null,2)+'\n');console.log('version='+m.version)" >> "$GITHUB_OUTPUT"
           mkdir -p dist
-          (cd ${{ matrix.dir }} && zip -r ../dist/${{ matrix.zip }} manifest.json icons src)
+          (cd ${{ matrix.ext.dir }} && zip -r ../dist/${{ matrix.ext.zip }} manifest.json icons src)
 
       - name: 上传构建产物（Artifact）
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.dir }}-v${{ steps.pack.outputs.version }}
-          path: dist/${{ matrix.zip }}
+          name: ${{ matrix.ext.dir }}-v${{ steps.pack.outputs.version }}
+          path: dist/${{ matrix.ext.zip }}
           retention-days: 14
 
       - name: 上传到 Chrome 商店（仅手动触发或 v* 标签）
         if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
         env:
-          EXTENSION_ID: ${{ matrix.key == 'arxiv' && secrets.CWS_ARXIV_ID || secrets.CWS_BILIBILI_ID }}
+          EXTENSION_ID: ${{ matrix.ext.key == 'arxiv' && secrets.CWS_ARXIV_ID || secrets.CWS_BILIBILI_ID }}
           PUBLISHER_ID: ${{ secrets.CWS_PUBLISHER_ID }}
           CLIENT_ID: ${{ secrets.CLIENT_ID }}
           CLIENT_SECRET: ${{ secrets.CLIENT_SECRET }}
           REFRESH_TOKEN: ${{ secrets.REFRESH_TOKEN }}
         run: |
-          npx -y chrome-webstore-upload-cli@latest upload --source dist/${{ matrix.zip }}
+          npx -y chrome-webstore-upload-cli@latest upload --source dist/${{ matrix.ext.zip }}
 
       - name: 提交 Chrome 商店审核
         if: (github.event_name == 'workflow_dispatch' && inputs.action == 'publish') || startsWith(github.ref, 'refs/tags/v')
         env:
-          EXTENSION_ID: ${{ matrix.key == 'arxiv' && secrets.CWS_ARXIV_ID || secrets.CWS_BILIBILI_ID }}
+          EXTENSION_ID: ${{ matrix.ext.key == 'arxiv' && secrets.CWS_ARXIV_ID || secrets.CWS_BILIBILI_ID }}
           PUBLISHER_ID: ${{ secrets.CWS_PUBLISHER_ID }}
           CLIENT_ID: ${{ secrets.CLIENT_ID }}
           CLIENT_SECRET: ${{ secrets.CLIENT_SECRET }}
@@ -131,4 +149,4 @@ jobs:
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" --title "$TAG" --generate-notes || true
           fi
-          gh release upload "$TAG" "dist/${{ matrix.zip }}" --clobber
+          gh release upload "$TAG" "dist/${{ matrix.ext.zip }}" --clobber
