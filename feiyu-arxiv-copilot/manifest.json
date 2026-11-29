@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "飞羽 · 学术论文助手",
   "version": "4.2.0",
-  "description": "支持 arXiv、ScienceDirect、PubMed、Nature、IEEE、ACM、OpenReview 及本地 PDF，提供多视角导读、双语翻译、公式转 LaTeX 与阅读记录导出（需用户自行接入 API Key）",
+  "description": "科研论文阅读助手，支持主流学术网站及本地 PDF，提供结构化导读、双语对照翻译、公式转 LaTeX 与阅读记录导出（需自行接入 API Key）",
   "author": "YangFei",
   "icons": {
     "16": "icons/icon16.png",
