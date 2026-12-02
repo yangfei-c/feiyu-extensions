@@ -121,9 +121,62 @@
     }
   }
 
+  // HTML 论文页（arXiv / ar5iv）：悬浮引用编号 [12] 时直显文末原参考文献条目（零 AI 成本、防串引）
+  function attachCitationPreview() {
+    const tooltip = document.createElement('div');
+    tooltip.id = 'feiyu-cite-tooltip';
+    tooltip.style.cssText = `
+      position: fixed; display: none; z-index: 2147483646; max-width: 420px;
+      background: #ffffff; color: #1e293b; border: 1px solid #cbd5e1;
+      border-left: 3px solid #2b67ff; border-radius: 8px; padding: 8px 10px;
+      box-shadow: 0 8px 24px rgba(15, 23, 42, 0.16); font-size: 12px; line-height: 1.55;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    `;
+    document.body.appendChild(tooltip);
+
+    let hideTimer = null;
+    const scheduleHide = () => {
+      clearTimeout(hideTimer);
+      hideTimer = setTimeout(() => { tooltip.style.display = 'none'; }, 180);
+    };
+    tooltip.addEventListener('mouseenter', () => clearTimeout(hideTimer));
+    tooltip.addEventListener('mouseleave', scheduleHide);
+
+    document.addEventListener('mouseover', (e) => {
+      const link = e.target.closest('.ltx_cite a[href^="#"], a.ltx_ref[href^="#bib"]');
+      if (!link) return;
+      const rawId = (link.getAttribute('href') || '').slice(1);
+      if (!rawId) return;
+      let targetId = rawId;
+      try { targetId = decodeURIComponent(rawId); } catch {}
+      const refEl = document.getElementById(targetId);
+      if (!refEl) return;
+      const text = (refEl.innerText || refEl.textContent || '').replace(/\s+/g, ' ').trim();
+      if (!text) return;
+
+      clearTimeout(hideTimer);
+      tooltip.textContent = text.slice(0, 500) + (text.length > 500 ? '...' : '');
+      tooltip.style.display = 'block';
+      const rect = link.getBoundingClientRect();
+      const tipW = tooltip.offsetWidth || 360;
+      const tipH = tooltip.offsetHeight || 96;
+      const left = Math.max(12, Math.min(window.innerWidth - tipW - 12, rect.left));
+      const top = rect.bottom + tipH + 12 <= window.innerHeight
+        ? rect.bottom + 8
+        : Math.max(12, rect.top - tipH - 8);
+      tooltip.style.left = `${left}px`;
+      tooltip.style.top = `${top}px`;
+    });
+
+    document.addEventListener('mouseout', (e) => {
+      if (e.target.closest('.ltx_cite a[href^="#"], a.ltx_ref[href^="#bib"]')) scheduleHide();
+    });
+  }
+
   F.selectionTools = {
     attachSelectionToolbar,
     attachFigureExplainButtons,
-    attachInlineTranslateTriggers
+    attachInlineTranslateTriggers,
+    attachCitationPreview
   };
 })();

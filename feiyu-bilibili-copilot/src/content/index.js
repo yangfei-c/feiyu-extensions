@@ -426,9 +426,14 @@
 
       F.panel.renderSummary(F.render.renderMarkdownToHTML(reply), buildNoteMarkdown(v, reply));
       F.panel.setStatusFor('summary', '总结生成完成（已自动存入本地笔记）');
+      const currentPart = v.pages && v.pages.length > 1
+        ? (v.pages.find((x) => x.page === v.p) || {}).part || ''
+        : '';
       saveNote({
         bvid: v.bvid,
         p: v.p,
+        pageCount: v.pageCount || (v.pages ? v.pages.length : 1),
+        partTitle: currentPart,
         cid: v.cid,
         title: v.title,
         upName: v.upName || '',

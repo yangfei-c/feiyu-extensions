@@ -331,13 +331,35 @@
     document.addEventListener('mouseup', () => { dragging = false; });
 
     const toggleTransBtn = $('#btn-toggle-trans');
+    const DISPLAY_CYCLE = [
+      { mode: 'bilingual', label: '显示：双语', status: '当前显示：双语对照' },
+      { mode: 'transOnly', label: '显示：仅译文', status: '当前显示：仅译文（已隐藏已译原文）' },
+      { mode: 'origOnly', label: '显示：仅原文', status: '当前显示：仅原文（已隐藏译文）' }
+    ];
     if (toggleTransBtn) {
+      toggleTransBtn.innerText = DISPLAY_CYCLE[0].label;
       toggleTransBtn.onclick = () => {
-        F.state.translationsHidden = !F.state.translationsHidden;
+        const curIdx = DISPLAY_CYCLE.findIndex((x) => x.mode === F.state.transDisplayMode);
+        const next = DISPLAY_CYCLE[(curIdx + 1) % DISPLAY_CYCLE.length];
+        F.state.transDisplayMode = next.mode;
+        F.state.translationsHidden = next.mode === 'origOnly';
+        toggleTransBtn.innerText = next.label;
+
         document.querySelectorAll('.feiyu-bilingual-box').forEach((box) => {
-          box.style.display = F.state.translationsHidden ? 'none' : 'block';
+          box.style.display = next.mode === 'origOnly' ? 'none' : 'block';
+          const orig = box.previousElementSibling;
+          if (orig && orig.dataset.feiyuTranslated === '1') {
+            if (next.mode === 'transOnly') {
+              if (!Object.prototype.hasOwnProperty.call(orig.dataset, 'feiyuOrigDisplay')) {
+                orig.dataset.feiyuOrigDisplay = orig.style.display || '';
+              }
+              orig.style.display = 'none';
+            } else if (Object.prototype.hasOwnProperty.call(orig.dataset, 'feiyuOrigDisplay')) {
+              orig.style.display = orig.dataset.feiyuOrigDisplay;
+            }
+          }
         });
-        setTabStatus('trans', F.state.translationsHidden ? '已隐藏译文' : '已显示译文');
+        setTabStatus('trans', next.status);
       };
     }
 
@@ -426,14 +448,26 @@
           `${currentQaText ? `：\n\n${currentQaText}` : '中的图表流程与核心原理。'}`;
         displayLabel = '举例解释选中内容';
       } else {
-        const cachedPdf = Array.isArray(F.state.pdfPages) ? F.state.pdfPages : [];
-        const pdfCtx = !currentQaText && cachedPdf.length && !qaHistory.length
-          ? `\n\n（已缓存论文全文，截取前 3000 字供参考）：\n${cachedPdf.map((t, i) => `[Page ${i + 1}] ${t}`).join('\n').slice(0, 3000)}`
-          : '';
+        let cachedPdf = Array.isArray(F.state.pdfPages) ? F.state.pdfPages : [];
+        if (!currentQaText && !cachedPdf.length && F.state.isPdfPage) {
+          setTabStatus('qa', '正在按需解析 PDF 页面用于检索...');
+          try {
+            cachedPdf = await F.app.getPdfPages(location.href);
+          } catch {
+            cachedPdf = [];
+          }
+        }
+        let pdfCtx = '';
+        if (!currentQaText && cachedPdf.length) {
+          const retrieved = F.pdfSearch.retrieveRelevantPages(cachedPdf, customQuestion, 4, 6000);
+          if (retrieved.context) {
+            pdfCtx = `\n\n（已按本轮问题检索最相关的 PDF 页面：第 ${retrieved.pageNumbers.join('、')} 页，回答时请用 [Page X] 标注出处页码）：\n${retrieved.context}\n\n`;
+          }
+        }
         userPrompt =
           qaHistory.length
-            ? customQuestion
-            : `针对以下论文内容${currentQaText ? `：\n「${currentQaText}」\n\n` : '（见附图或缓存全文）：\n\n'}${pdfCtx}请回答问题：${customQuestion}`;
+            ? `${pdfCtx}追问：${customQuestion}`
+            : `针对以下论文内容${currentQaText ? `：\n「${currentQaText}」\n\n` : '（见附图或检索页面）：\n\n'}${pdfCtx}请回答问题：${customQuestion}`;
         displayLabel = customQuestion;
       }
 
@@ -851,9 +885,10 @@
       setTransStatus(stopped ? '已暂停翻译' : '翻译完成');
     };
 
-    // 挂载页内划词悬浮条与图表解释按钮
+    // 挂载页内划词悬浮条、图表解释按钮与 HTML 引用编号悬浮预览
     F.selectionTools.attachSelectionToolbar(runSelectionAction);
     F.selectionTools.attachFigureExplainButtons(isScienceDirect, runSelectionAction);
+    if (F.state.isHtmlPaper) F.selectionTools.attachCitationPreview();
   }
 
   F.panel = {

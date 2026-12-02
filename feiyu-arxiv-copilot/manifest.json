@@ -65,6 +65,7 @@
         "src/content/site-adapters.js",
         "src/content/extractor.js",
         "src/content/pdf.js",
+        "src/content/pdf-search.js",
         "src/content/panel-template.js",
         "src/content/selection-tools.js",
         "src/content/panel.js",

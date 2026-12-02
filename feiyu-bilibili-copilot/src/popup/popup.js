@@ -126,16 +126,19 @@
     );
   };
 
-  // 导出视频笔记为 Markdown（支持按搜索结果导出）
-  document.getElementById('h-export-md').onclick = () => {
-    const result = F.export.exportMarkdown(getFilteredNotes());
+  // 导出视频笔记（支持按搜索结果导出）
+  function runExport(exporter) {
+    const result = exporter(getFilteredNotes());
     if (!result.ok) {
       msgEl.innerText = result.message;
       return;
     }
     F.export.downloadFile(result.filename, result.content, result.mimeType);
     msgEl.innerText = result.message;
-  };
+  }
+
+  document.getElementById('h-export-md').onclick = () => runExport(F.export.exportMarkdown);
+  document.getElementById('h-export-course').onclick = () => runExport(F.export.exportCourseHandout);
 
   document.getElementById('h-clear').onclick = (e) => {
     e.preventDefault();

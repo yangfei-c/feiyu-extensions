@@ -20,6 +20,7 @@
     isScienceDirect,
     isPdfPage,
     stopBatchFlag: false,
+    transDisplayMode: 'bilingual', // 'bilingual' | 'transOnly' | 'origOnly'
     translationsHidden: false,
     transMode: 'visible',
     guideMode: 'quick',
@@ -204,6 +205,12 @@
       const translated = await callAI(sysPrompt, text, null, { signal });
       box.innerHTML = F.render.restorePlaceholdersToHTML(translated, tokenMap);
       el.dataset.feiyuTranslated = '1';
+      if (F.state.transDisplayMode === 'transOnly') {
+        if (!Object.prototype.hasOwnProperty.call(el.dataset, 'feiyuOrigDisplay')) {
+          el.dataset.feiyuOrigDisplay = el.style.display || '';
+        }
+        el.style.display = 'none';
+      }
     } catch (err) {
       if (err?.name === 'AbortError') {
         box.remove();
